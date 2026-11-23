@@ -114,6 +114,18 @@ test('export respects the content search filter', async () => {
     assert.ok(res.body.includes('spam link'));
 });
 
+test('dashboard message search applies text and action together', async () => {
+    const headers = { Cookie: await login() };
+    const path = '/api/server/guild-csv/messages?q=spam&action=';
+    const edited = await request('GET', path + 'edited', { headers });
+    assert.strictEqual(edited.status, 200);
+    assert.deepStrictEqual(JSON.parse(edited.body).map(({ messageId }) => messageId), ['m2']);
+
+    const deleted = await request('GET', path + 'deleted', { headers });
+    assert.strictEqual(deleted.status, 200);
+    assert.deepStrictEqual(JSON.parse(deleted.body), []);
+});
+
 test('export is denied without auth (fail-closed tenant guard)', async () => {
     // Unauthenticated requests to a /api/server/:id route are denied by the
     // tenant guard (fail-closed, zero grants) before requireAuth even runs.

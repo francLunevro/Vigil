@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Card, Button, Input, Textarea } from '../components/ui.jsx';
 import { useToast } from '../components/Toast.jsx';
+import { useUnsavedChanges } from '../lib.js';
 
 // Per-server Settings, ported from vanilla's hub pane
 // (src/dashboard/parts/02-ui-shell.mjs — loadSrvSettings / saveSrvSettings).
@@ -50,11 +51,14 @@ function seed(prefix, embedColor, modDmEnabled, appealInfo) {
     };
 }
 
-export default function ServerSettings({ serverId, prefix, embedColor, modDmEnabled = true, appealInfo = '', onSaved }) {
+export default function ServerSettings({ serverId, prefix, embedColor, modDmEnabled = true, appealInfo = '', onSaved, readOnly = false }) {
     const toast = useToast();
     const [form, setForm] = useState(() => seed(prefix, embedColor, modDmEnabled, appealInfo));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
+    const [saved, setSaved] = useState(false);
+    const dirty = JSON.stringify(form) !== JSON.stringify(seed(prefix, embedColor, modDmEnabled, appealInfo));
+    useUnsavedChanges(dirty && !saved);
 
     // Re-seed when the pane is re-pointed at another server, and when the loaded
     // payload changes underneath it — a save followed by a detail reload is
@@ -66,10 +70,12 @@ export default function ServerSettings({ serverId, prefix, embedColor, modDmEnab
     }, [serverId, prefix, embedColor, modDmEnabled, appealInfo]);
 
     function set(field, value) {
+        setSaved(false);
         setForm((prev) => ({ ...prev, [field]: value }));
     }
 
     async function save() {
+        if (busy || readOnly) return;
         const forId = serverId;
         const next = form.prefix.trim();
         if (next.length > 5 || /\s/.test(next)) {
@@ -100,6 +106,7 @@ export default function ServerSettings({ serverId, prefix, embedColor, modDmEnab
                 },
             });
             toast('Server settings saved');
+            setSaved(true);
             // The id goes with the notification: the reply can land after the
             // view has moved to another server, and it is the view that knows
             // whether this save still belongs to what it is showing.
@@ -112,8 +119,10 @@ export default function ServerSettings({ serverId, prefix, embedColor, modDmEnab
     }
 
     return (
-        <Card title="Server Settings" icon="sliders"
-            action={<Button onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>}>
+        <Card title="Server settings" icon="sliders">
+            {readOnly && <p className="section-intro">The bot owner can edit these settings.</p>}
+            <fieldset disabled={busy || readOnly} className="plain-fieldset">
+            <legend>Commands and appearance</legend>
             <div className="field">
                 <label htmlFor="srv-prefix">Command Prefix</label>
                 <Input id="srv-prefix" value={form.prefix} maxLength={5}
@@ -136,6 +145,9 @@ export default function ServerSettings({ serverId, prefix, embedColor, modDmEnab
                 embeds that read guild config).
             </p>
 
+            </fieldset>
+            <fieldset disabled={busy || readOnly} className="plain-fieldset">
+            <legend>Moderation receipts</legend>
             <div className="field">
                 <label className="inline-label">
                     <input id="srv-mod-dm" type="checkbox" checked={form.modDmEnabled}
@@ -160,8 +172,13 @@ export default function ServerSettings({ serverId, prefix, embedColor, modDmEnab
                 Goes out with every punishment receipt, alongside the reason and case number
                 (max {APPEAL_MAX} characters).
             </p>
+            </fieldset>
 
             {error && <p className="result result-bad" role="alert">{error}</p>}
+            {!readOnly && <div className="save-line">
+                <span role="status">{busy ? 'Saving settings…' : dirty ? 'Unsaved changes' : saved ? 'Settings saved' : ''}</span>
+                <Button onClick={save} disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save changes'}</Button>
+            </div>}
         </Card>
     );
 }

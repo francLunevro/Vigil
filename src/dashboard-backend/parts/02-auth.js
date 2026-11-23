@@ -227,15 +227,20 @@ function register(app, ctx) {
         next();
     }
 
+    function hasRecordCapability(req, capability) {
+        if (checkOwner(req)) return true;
+        const configured = staffCapabilities.get(req.discordUserId);
+        return req.authenticated && (!configured || configured.has(capability));
+    }
+
     // Match and decode guild IDs using the same router as the handlers.
     app.use('/api/server/:guildId', (req, res, next) => {
         if (!canAccessGuild(req, req.params.guildId)) {
             return res.status(403).json({ error: 'You do not have access to this server' });
         }
-        const capabilities = staffCapabilities.get(req.discordUserId);
-        if (capabilities && !checkOwner(req) && RECORD_PATH.test(req.path)) {
+        if (RECORD_PATH.test(req.path)) {
             const needed = ['GET', 'HEAD'].includes(req.method) ? 'records:read' : 'records:write';
-            if (!capabilities.has(needed)) return res.status(403).json({ error: 'Staff capability required' });
+            if (!hasRecordCapability(req, needed)) return res.status(403).json({ error: 'Staff capability required' });
         }
         next();
     });
@@ -248,6 +253,7 @@ function register(app, ctx) {
     ctx.getScopedGuildIds = getScopedGuildIds;
     ctx.getLiveGuildScope = getLiveGuildScope;
     ctx.canAccessGuild = canAccessGuild;
+    ctx.hasRecordCapability = hasRecordCapability;
     ctx.filterByScope = filterByScope;
 }
 

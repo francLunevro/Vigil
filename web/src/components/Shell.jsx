@@ -1,191 +1,194 @@
 import { useEffect, useRef, useState } from 'react';
-import { Icon } from './ui.jsx';
+import { api } from '../api.js';
+import { useLiveConnection } from '../live.jsx';
+import { Button, Dialog, Icon, ServerIcon, Status } from './ui.jsx';
+import { useToast } from './Toast.jsx';
 import CommandPalette from './CommandPalette.jsx';
-import { SweepToggle } from '../motion.jsx';
 
-// Grouped navigation, mirroring the vanilla dashboard's seven places. The
-// standalone entries carry no `group`; everything else lives under one.
-export const NAV = [
-    { id: 'overview', label: 'Overview', icon: 'grid' },
-    { id: 'analytics', label: 'Analytics', icon: 'chart' },
-    { id: 'activity', label: 'Activity', icon: 'pulse' },
-    {
-        group: 'Operate', icon: 'layers',
-        items: [
-            { id: 'servers', label: 'Servers', icon: 'server' },
-            { id: 'auditlog', label: 'Audit Log', icon: 'pulse' },
-            { id: 'moderation', label: 'Moderation', icon: 'shield' },
-        ],
-    },
-    {
-        group: 'Engage', icon: 'heart',
-        items: [
-            { id: 'insights', label: 'Insights', icon: 'chart' },
-            { id: 'invites', label: 'Invites', icon: 'users' },
-            { id: 'giveaways', label: 'Giveaways', icon: 'star' },
-            { id: 'reminders', label: 'Reminders', icon: 'bell' },
-        ],
-    },
-    {
-        group: 'Manage', icon: 'wrench',
-        items: [
-            { id: 'automod', label: 'Auto-Mod', icon: 'shield' },
-            { id: 'tickets', label: 'Tickets', icon: 'grid' },
-            { id: 'commands', label: 'Commands', icon: 'terminal' },
-            { id: 'custom-commands', label: 'Custom Commands', icon: 'terminal' },
-            { id: 'reaction-roles', label: 'Reaction Roles', icon: 'star' },
-            { id: 'role-menus', label: 'Role Menus', icon: 'grid' },
-            { id: 'member-reports', label: 'Member Reports', icon: 'alert' },
-        ],
-    },
-    {
-        group: 'Server tools', icon: 'sliders',
-        items: [
-            { id: 'logging', label: 'Logging', icon: 'pulse' },
-            { id: 'greetings', label: 'Greetings', icon: 'heart' },
-            { id: 'temp-voice', label: 'Temp Voice', icon: 'bell' },
-            { id: 'voice-presence', label: 'Voice Presence', icon: 'bell' },
-            { id: 'warning-thresholds', label: 'Warning Thresholds', icon: 'shield' },
-            { id: 'ban-appeals', label: 'Ban Appeals', icon: 'shield' },
-            { id: 'polls', label: 'Polls & Announcements', icon: 'chart' },
-            { id: 'webhooks', label: 'Webhooks', icon: 'layers' },
-            { id: 'api-tokens', label: 'API Tokens', icon: 'terminal' },
-            { id: 'rate-limits', label: 'Rate Limits', icon: 'sliders' },
-            { id: 'bot-activity', label: 'Bot Activity', icon: 'pulse' },
-            { id: 'server-compare', label: 'Server Comparison', icon: 'chart' },
-            { id: 'cmd-heatmap', label: 'Command Heatmap', icon: 'grid' },
-        ],
-    },
-    {
-        group: 'System', icon: 'sliders',
-        items: [
-            { id: 'system', label: 'System & Backups', icon: 'server' },
-            { id: 'access', label: 'Dashboard Access', icon: 'users' },
-            { id: 'errors', label: 'Errors', icon: 'alert' },
-            { id: 'settings', label: 'Customize', icon: 'sliders' },
-        ],
-    },
+const NAV = [
+    { group: 'Workspace', items: [
+        { id: 'overview', label: 'Overview', icon: 'grid' },
+        { id: 'servers', label: 'Servers', icon: 'server' },
+        { id: 'activity', label: 'Member activity', icon: 'pulse' },
+    ] },
+    { group: 'Moderation', items: [
+        { id: 'moderation', label: 'Cases', icon: 'shield' },
+        { id: 'automod', label: 'Automod', icon: 'sliders' },
+        { id: 'member-reports', label: 'Member reports', icon: 'alert' },
+        { id: 'ban-appeals', label: 'Ban appeals', icon: 'log' },
+        { id: 'warning-thresholds', label: 'Warning thresholds', icon: 'bell' },
+    ] },
+    { group: 'Community', items: [
+        { id: 'tickets', label: 'Tickets', icon: 'ticket' },
+        { id: 'greetings', label: 'Greetings', icon: 'heart' },
+        { id: 'reaction-roles', label: 'Reaction roles', icon: 'star' },
+        { id: 'role-menus', label: 'Role menus', icon: 'layers' },
+        { id: 'temp-voice', label: 'Temporary voice', icon: 'pulse' },
+        { id: 'voice-presence', label: 'Voice presence', icon: 'users' },
+        { id: 'invites', label: 'Invites', icon: 'users' },
+        { id: 'giveaways', label: 'Giveaways', icon: 'star' },
+        { id: 'polls', label: 'Polls & announcements', icon: 'chart' },
+        { id: 'reminders', label: 'Reminders', icon: 'bell' },
+    ] },
+    { group: 'Monitoring', items: [
+        { id: 'auditlog', label: 'Audit log', icon: 'log' },
+        { id: 'logging', label: 'Logging settings', icon: 'sliders' },
+        { id: 'analytics', label: 'Analytics', icon: 'chart' },
+        { id: 'insights', label: 'Server insights', icon: 'chart' },
+        { id: 'bot-activity', label: 'Bot activity', icon: 'pulse' },
+        { id: 'server-compare', label: 'Server comparison', icon: 'chart' },
+        { id: 'cmd-heatmap', label: 'Command heatmap', icon: 'grid' },
+        { id: 'errors', label: 'Errors', icon: 'alert' },
+    ] },
+    { group: 'Administration', items: [
+        { id: 'commands', label: 'Commands', icon: 'terminal' },
+        { id: 'custom-commands', label: 'Custom commands', icon: 'terminal' },
+        { id: 'access', label: 'Dashboard access', icon: 'users' },
+        { id: 'webhooks', label: 'Webhooks', icon: 'layers' },
+        { id: 'api-tokens', label: 'API tokens', icon: 'terminal' },
+        { id: 'rate-limits', label: 'Rate limits', icon: 'sliders' },
+        { id: 'system', label: 'System & backups', icon: 'server' },
+        { id: 'settings', label: 'Customize', icon: 'sliders' },
+    ] },
 ];
 
-// Flattened id -> label lookup for the page header / breadcrumbs.
-export const SECTION_LABELS = Object.fromEntries(
-    NAV.flatMap((entry) => (entry.group ? entry.items : [entry])).map((i) => [i.id, i.label])
-);
+const SECTIONS = NAV.flatMap(({ group, items }) => items.map((item) => ({ ...item, group })));
+export const SECTION_LABELS = Object.fromEntries(SECTIONS.map(({ id, label }) => [id, label]));
+const OWNER_ROUTES = new Set(['errors', 'system', 'settings', 'webhooks', 'api-tokens', 'rate-limits']);
+const FEED_LABELS = { connected: 'Live feed', reconnecting: 'Feed reconnecting', connecting: 'Feed connecting', unavailable: 'Feed unavailable' };
 
-function isActive(route, id) {
-    // `server/<id>` is the per-server detail view opened from the Servers
-    // list, so Servers stays highlighted while it is on screen.
-    if (id === 'servers') return route === 'servers' || route.startsWith('server/');
-    return route === id;
+function ServerContext({ server, servers, onSwitchServer }) {
+    const list = servers.data || [];
+    return (
+        <div className="workspace-server">
+            <ServerIcon key={server?.id} server={server} />
+            <div className="workspace-server-text">
+                <span>Selected server</span>
+                {list.length > 1 ? (
+                    <select aria-label="Switch server" value={server?.id || ''} onChange={(event) => onSwitchServer(event.target.value)}>
+                        {!server && <option value="" disabled>Choose a server</option>}
+                        {list.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+                    </select>
+                ) : (
+                    <strong title={server?.name}>{server?.name || (servers.error ? 'Unavailable' : servers.loading ? 'Loading…' : 'No servers')}</strong>
+                )}
+            </div>
+            {servers.error && <Button type="button" variant="ghost" icon="refresh" aria-label="Retry loading servers" onClick={servers.reload} />}
+        </div>
+    );
 }
 
-function groupActive(route, items) {
-    return items.some((i) => isActive(route, i.id));
+function Navigation({ current, scoped, onSelect }) {
+    return (
+        <nav className="workspace-nav" aria-label="Dashboard">
+            {NAV.map(({ group, items }) => (
+                <div className="workspace-nav-group" key={group}>
+                    <p>{group}</p>
+                    <ul>
+                        {items.filter(({ id }) => scoped !== true || !OWNER_ROUTES.has(id)).map(({ id, label, icon }) => (
+                            <li key={id}>
+                                <a href={'#/' + id} aria-current={current === id ? 'page' : undefined} onClick={onSelect}>
+                                    <Icon name={icon} /> <span>{label}</span>
+                                </a>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            ))}
+        </nav>
+    );
 }
 
-export function Shell({ route, navigate, theme, onToggleTheme, title, logoUrl, children }) {
-    const [openGroup, setOpenGroup] = useState(null);
+export function Shell({ route, navigate, theme, onToggleTheme, title, logoUrl, servers, server, serverScoped, onSwitchServer, session, scoped, children }) {
     const [mobileOpen, setMobileOpen] = useState(false);
     const [paletteOpen, setPaletteOpen] = useState(false);
-    const navRef = useRef(null);
+    const [signingOut, setSigningOut] = useState(false);
+    const main = useRef(null);
+    const previousRoute = useRef(route);
+    const toast = useToast();
+    const connection = useLiveConnection();
+    const isServer = route.startsWith('server/');
+    const current = isServer ? 'servers' : route;
+    const section = SECTIONS.find(({ id }) => id === current);
+    const sections = scoped === true ? SECTIONS.filter(({ id }) => !OWNER_ROUTES.has(id)) : SECTIONS;
+    const brand = title || 'Vigil';
 
-    // Close any open dropdown when clicking elsewhere.
     useEffect(() => {
-        function onDoc(e) {
-            if (navRef.current && !navRef.current.contains(e.target)) setOpenGroup(null);
-        }
-        document.addEventListener('mousedown', onDoc);
-        return () => document.removeEventListener('mousedown', onDoc);
-    }, []);
-
-    // Ctrl+K / ⌘K opens the jump palette.
-    useEffect(() => {
-        function onKey(e) {
-            if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
-                e.preventDefault();
-                setPaletteOpen((v) => !v);
+        function onKey(event) {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                setMobileOpen(false);
+                setPaletteOpen((open) => !open);
             }
         }
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, []);
 
-    // Flat section list for the palette, keeping each item's group label.
-    const paletteSections = useRef(NAV.flatMap((entry) => (entry.group
-        ? entry.items.map((i) => ({ ...i, group: entry.group }))
-        : [{ ...entry, group: '' }]))).current;
-
-    function go(id) {
-        navigate(id);
-        setOpenGroup(null);
+    useEffect(() => {
+        if (previousRoute.current === route) return;
+        previousRoute.current = route;
         setMobileOpen(false);
-    }
+        main.current.focus();
+        window.scrollTo(0, 0);
+    }, [route]);
 
     async function logout() {
-        try { await fetch('/api/logout', { method: 'POST' }); } catch { /* navigate away regardless */ }
-        window.location.href = '/login';
+        if (signingOut) return;
+        setSigningOut(true);
+        try {
+            await api.post('/api/logout');
+            window.location.href = '/login';
+        } catch (err) {
+            if (err.status !== 401) toast('Sign-out failed. Try again.', true);
+            setSigningOut(false);
+        }
     }
 
     return (
         <div className="app">
-            <header className="topbar" ref={navRef}>
-                <button className="logo" onClick={() => go('overview')} title={(title || 'Vigil') + ' dashboard'}>
-                    {logoUrl ? <img src={logoUrl} alt="" /> : <Icon name="grid" size={18} />}
-                    <span>{title || 'Vigil'}</span>
-                </button>
-
-                <nav className={'nav' + (mobileOpen ? ' nav-open' : '')}>
-                    {NAV.map((entry) => {
-                        if (!entry.group) {
-                            return (
-                                <button key={entry.id} className={'nav-link' + (isActive(route, entry.id) ? ' active' : '')}
-                                    onClick={() => go(entry.id)}>
-                                    <Icon name={entry.icon} /> <span>{entry.label}</span>
-                                </button>
-                            );
-                        }
-                        const open = openGroup === entry.group;
-                        return (
-                            <div className="nav-group" key={entry.group}>
-                                <button className={'nav-link' + (groupActive(route, entry.items) ? ' active' : '')}
-                                    onClick={() => setOpenGroup(open ? null : entry.group)}>
-                                    <Icon name={entry.icon} /> <span>{entry.group}</span>
-                                    <Icon name="chevron" size={12} />
-                                </button>
-                                {open && (
-                                    <div className="nav-menu">
-                                        <div className="nav-menu-label">{entry.group}</div>
-                                        {entry.items.map((item) => (
-                                            <button key={item.id} className={'nav-item' + (isActive(route, item.id) ? ' active' : '')}
-                                                onClick={() => go(item.id)}>
-                                                <Icon name={item.icon} size={14} /> {item.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })}
-                </nav>
-
-                <div className="topbar-actions">
-                    <button className="icon-btn" onClick={() => setPaletteOpen(true)} title="Jump to (Ctrl+K)">
-                        <Icon name="terminal" size={15} />
-                    </button>
-                    <SweepToggle theme={theme} onToggle={onToggleTheme} />
-                    <button className="icon-btn" onClick={logout} title="Sign out"><Icon name="logout" /></button>
-                    <button className="icon-btn nav-burger" onClick={() => setMobileOpen((v) => !v)} title="Menu"><Icon name="menu" /></button>
-                </div>
-            </header>
-
-            <main className="main">{children}</main>
-
-            <CommandPalette
-                open={paletteOpen}
-                onClose={() => setPaletteOpen(false)}
-                navigate={navigate}
-                sections={paletteSections}
-            />
+            <a className="skip-link" href="#dashboard-main" onClick={(event) => { event.preventDefault(); main.current.focus(); }}>Skip to content</a>
+            <aside className="workspace-sidebar">
+                <a className="workspace-brand" href="#/overview">
+                    <span className="brand-mark">{logoUrl ? <img src={logoUrl} alt="" /> : <Icon name="vigil" size={19} />}</span>
+                    <strong>{brand}</strong>
+                </a>
+                <ServerContext server={server} servers={servers} onSwitchServer={onSwitchServer} />
+                <Navigation current={current} scoped={scoped} />
+            </aside>
+            <div className="workspace-body">
+                <header className="workspace-bar">
+                    <Button className="icon-btn mobile-menu" variant="ghost" icon="menu" aria-label="Open navigation"
+                        aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)} />
+                    <div className="workspace-path">
+                        <span>{section?.group || brand}</span>
+                        <Icon name="chevron" size={12} />
+                        <strong>{isServer ? server?.name || 'Server' : section?.label || 'Page not found'}</strong>
+                        {serverScoped && !isServer && server && <span className="workspace-path-server" title={server.name}>{server.name}</span>}
+                    </div>
+                    <div className="workspace-actions">
+                        <Status tone={connection === 'connected' ? 'good' : connection === 'reconnecting' ? 'warn' : 'default'}>
+                            {FEED_LABELS[connection]}
+                        </Status>
+                        {session && <span className="workspace-account" title={session.userId ? 'Discord ID ' + session.userId : 'Signed in with dashboard password'}>
+                            <Icon name="users" size={14} /> {scoped ? 'Scoped access' : 'Owner access'}
+                            {session.userId && <span className="sr-only">Discord ID {session.userId}</span>}
+                        </span>}
+                        <Button className="icon-btn" variant="ghost" icon="search" aria-label="Find a page" title="Find a page (Ctrl+K)" onClick={() => setPaletteOpen(true)} />
+                        <Button className="icon-btn" variant="ghost" icon={theme === 'dark' ? 'moon' : 'moonlit'}
+                            aria-label={'Use ' + (theme === 'dark' ? 'light' : 'dark') + ' theme'} onClick={onToggleTheme} />
+                        <Button className="icon-btn" variant="ghost" icon="logout" aria-label="Sign out" disabled={signingOut} onClick={logout} />
+                    </div>
+                </header>
+                <main className="main" id="dashboard-main" tabIndex={-1} ref={main}>{children}</main>
+            </div>
+            {mobileOpen && (
+                <Dialog className="mobile-navigation" title={brand} onClose={() => setMobileOpen(false)}>
+                    <ServerContext server={server} servers={servers} onSwitchServer={onSwitchServer} />
+                    <Navigation current={current} scoped={scoped} onSelect={() => setMobileOpen(false)} />
+                </Dialog>
+            )}
+            <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} navigate={navigate} sections={sections} />
         </div>
     );
 }

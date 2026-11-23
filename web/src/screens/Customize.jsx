@@ -28,23 +28,25 @@ function ToggleRow({ label, sub, checked, onChange }) {
                 <label>{label}</label>
                 {sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}
             </div>
-            <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
+            <input type="checkbox" aria-label={label} checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
         </div>
     );
 }
 
-export default function Customize() {
+export default function Customize({ onConfigSaved }) {
     const toast = useToast();
     const { data, loading, error, reload } = useAsync(() => api.get('/api/dash/config'), []);
 
     const [form, setForm] = useState(null);
+    const [saving, setSaving] = useState(false);
 
     // Seed the form from the config once it arrives (and after each reload).
     useEffect(() => {
         if (data) setForm(data);
     }, [data]);
 
-    const header = <PageHeader title="Customize" sub="Make the dashboard yours." onRefresh={reload} refreshing={loading} />;
+    const header = <PageHeader title="Customize" sub="Manage dashboard appearance, branding, and overview widgets."
+        onRefresh={reload} refreshing={loading || saving} />;
 
     if (loading && !data) return <>{header}<Skeleton rows={6} /></>;
     if (error || !data) {
@@ -73,6 +75,8 @@ export default function Customize() {
     }
 
     async function save() {
+        if (saving) return;
+        setSaving(true);
         try {
             const res = await api.post('/api/dash/config', {
                 accentColor: c.accentColor,
@@ -102,9 +106,12 @@ export default function Customize() {
                 setForm(res.config);
                 applyConfig(res.config);
             }
+            onConfigSaved?.();
             toast('Settings saved');
         } catch (err) {
             toast(err.message || 'Failed to save', true);
+        } finally {
+            setSaving(false);
         }
     }
 

@@ -5,6 +5,7 @@ import Login from './Login.jsx';
 import { ToastProvider, useToast } from './components/Toast.jsx';
 import { LiveProvider, useLive } from './live.jsx';
 import './styles.css';
+import './operations.css';
 
 // Global reactions to live events (vanilla 02-ui-shell initSSE): message
 // deletions/edits toast immediately no matter which screen is open. Screens
@@ -31,15 +32,13 @@ function GlobalLiveToasts() {
 // no SSE connection — /api/events would just 401). The server only serves
 // this bundle at /login when unauthenticated, so a path check is enough.
 const path = window.location.pathname.replace(/\/+$/, '') || '/';
-const Root = path === '/login' ? Login : App;
-
 createRoot(document.getElementById('root')).render(
     <React.StrictMode>
         <ToastProvider>
-            <LiveProvider>
+            {path === '/login' ? <Login /> : <LiveProvider>
                 <GlobalLiveToasts />
-                <Root />
-            </LiveProvider>
+                <App />
+            </LiveProvider>}
         </ToastProvider>
     </React.StrictMode>
 );

@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAsync, num, timeAgo } from '../lib.js';
-import { Card, Skeleton, Empty, Loaded, Icon, Input, Select, Badge } from '../components/ui.jsx';
+import { Button, Card, Dialog, Skeleton, Empty, Loaded, Icon, Input, Select, Badge } from '../components/ui.jsx';
 import { useToast } from '../components/Toast.jsx';
 
 // Per-server Mod Tools: the cards vanilla's hub pane rendered — staff notes,
@@ -172,38 +172,48 @@ function InvitesSection({ serverId, reloadKey }) {
 }
 
 // ── Quick mod actions ──
-// One user id / reason pair feeding all four buttons, exactly like vanilla. No
-// confirmation dialog on any of them: vanilla had none either.
 const ACTIONS = [
-    { id: 'warn', label: 'Warn', icon: 'alert', verb: 'Warned' },
-    { id: 'kick', label: 'Kick', icon: 'logout', verb: 'Kicked' },
-    { id: 'ban', label: 'Ban', icon: 'shield', verb: 'Banned' },
-    { id: 'timeout', label: 'Timeout', icon: 'bell', verb: 'Timed out' },
+    { id: 'warn', label: 'Warn', icon: 'alert', verb: 'Warned', effect: 'Records a warning on this member.' },
+    { id: 'kick', label: 'Kick', icon: 'logout', verb: 'Kicked', effect: 'Removes the member from the server. They can rejoin with a valid invite.' },
+    { id: 'ban', label: 'Ban', icon: 'shield', verb: 'Banned', effect: 'Removes the user and blocks them from rejoining until unbanned. Existing messages are kept.' },
+    { id: 'timeout', label: 'Timeout', icon: 'bell', verb: 'Timed out', effect: 'Temporarily prevents the member from sending messages or joining voice.' },
 ];
 
-function ActionsSection({ serverId }) {
-    const toast = useToast();
+function ActionsSection({ serverId, serverName }) {
     const [userId, setUserId] = useState('');
     const [reason, setReason] = useState('');
     const [minutes, setMinutes] = useState('10');
     const [pending, setPending] = useState('');
     const [result, setResult] = useState(null);
+    const [confirmation, setConfirmation] = useState(null);
+    const lock = useRef(false);
 
-    async function run(action) {
+    function prepare(action) {
         const uid = userId.trim();
-        if (!uid) { toast('Enter a user ID', true); return; }
+        setResult(null);
+        if (!/^\d{17,20}$/.test(uid)) {
+            setResult({ ok: false, text: 'Enter the member’s Discord user ID.' });
+            return;
+        }
 
         const body = { userId: uid, reason: reason.trim() || 'No reason provided' };
         if (action.id === 'timeout') {
             const mins = Number(minutes);
-            if (!Number.isFinite(mins) || mins <= 0) {
-                setResult({ ok: false, text: 'Timeout needs a positive number of minutes.' });
+            if (!Number.isInteger(mins) || mins <= 0 || mins > 40320) {
+                setResult({ ok: false, text: 'Enter a timeout between 1 and 40,320 whole minutes.' });
                 return;
             }
             // Vanilla passed minutes; the endpoint accepts a named key or minutes.
             body.duration = mins;
         }
 
+        setConfirmation({ action, body });
+    }
+
+    async function run() {
+        if (lock.current || !confirmation) return;
+        const { action, body } = confirmation;
+        lock.current = true;
         setPending(action.id);
         setResult(null);
         try {
@@ -212,30 +222,29 @@ function ActionsSection({ serverId }) {
             // confirmation names the id we sent — vanilla printed "user undefined".
             const extra = action.id === 'timeout' ? ' for ' + body.duration + ' min'
                 : (action.id === 'warn' && d && d.warningCount ? ' — now ' + d.warningCount + ' warning(s) on record' : '');
-            setResult({ ok: true, text: action.verb + ' ' + uid + extra });
+            setResult({ ok: true, text: action.verb + ' ' + body.userId + extra });
         } catch (err) {
             setResult({ ok: false, text: err.message || 'Request failed' });
         } finally {
+            lock.current = false;
             setPending('');
+            setConfirmation(null);
         }
     }
 
     return (
-        <Card title="Quick Mod Actions" icon="shield" className="mt">
-            <div className="toolbar">
-                <Input placeholder="Enter User ID…" value={userId}
-                    onChange={(e) => setUserId(e.target.value)} />
-                <Input placeholder="Reason (optional)…" value={reason}
-                    onChange={(e) => setReason(e.target.value)} />
-                <Input style={{ maxWidth: 140 }} placeholder="Minutes" value={minutes}
-                    onChange={(e) => setMinutes(e.target.value)} />
+        <Card title="Moderation actions" icon="shield">
+            <div className="filter-fields">
+                <label>Discord user ID<Input value={userId} inputMode="numeric" onChange={(e) => setUserId(e.target.value)} /></label>
+                <label>Reason (optional)<Input value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} /></label>
+                <label>Timeout minutes<Input type="number" min="1" max="40320" value={minutes} onChange={(e) => setMinutes(e.target.value)} /></label>
             </div>
 
             <div className="row-actions mt">
                 {ACTIONS.map((a) => (
                     // Kick and ban read as destructive, as in vanilla's colour-coded row.
                     <button className={'btn ' + (a.id === 'kick' || a.id === 'ban' ? 'btn-bad' : 'btn-ghost')}
-                        key={a.id} onClick={() => run(a)} disabled={!!pending}>
+                        key={a.id} onClick={() => prepare(a)} disabled={!!pending}>
                         <Icon name={a.icon} size={14} /> {pending === a.id ? a.label + '…' : a.label}
                     </button>
                 ))}
@@ -243,16 +252,31 @@ function ActionsSection({ serverId }) {
 
             {pending && <Skeleton rows={1} />}
             {!pending && result && (
-                <div className={'result ' + (result.ok ? 'result-good' : 'result-bad')}>
+                <div role={result.ok ? 'status' : 'alert'} className={'result ' + (result.ok ? 'result-good' : 'result-bad')}>
                     {result.text}
                 </div>
             )}
+            {confirmation && <Dialog title={confirmation.action.label + ' member'} busy={!!pending} onClose={() => setConfirmation(null)}>
+                <p>{confirmation.action.effect}</p>
+                <dl className="detail-list">
+                    <div><dt>Server</dt><dd>{serverName}</dd></div>
+                    <div><dt>User ID</dt><dd className="mono">{confirmation.body.userId}</dd></div>
+                    <div><dt>Reason</dt><dd>{confirmation.body.reason}</dd></div>
+                    {confirmation.body.duration && <div><dt>Duration</dt><dd>{confirmation.body.duration} minutes</dd></div>}
+                </dl>
+                <div className="row-actions">
+                    <Button variant="ghost" onClick={() => setConfirmation(null)} disabled={!!pending}>Cancel</Button>
+                    <Button variant="bad" onClick={run} disabled={!!pending}>
+                        {pending ? 'Submitting…' : confirmation.action.label + ' member'}
+                    </Button>
+                </div>
+            </Dialog>}
         </Card>
     );
 }
 
 // ── Temporary roles ──
-function TempRolesSection({ serverId, reloadKey }) {
+function TempRolesSection({ serverId, reloadKey, isOwner }) {
     const toast = useToast();
     const { data, loading, error, reload } = useAsync(
         () => api.get('/api/server/' + serverId + '/temp-roles'),
@@ -298,7 +322,7 @@ function TempRolesSection({ serverId, reloadKey }) {
 
     return (
         <Card title="Temporary Roles" icon="bell" className="mt">
-            <div className="toolbar">
+            {isOwner && <div className="toolbar">
                 <Input placeholder="User ID…" value={userId} onChange={(e) => setUserId(e.target.value)} />
                 <Select value={roleId} onChange={(e) => setRoleId(e.target.value)}>
                     <option value="">Select role…</option>
@@ -309,7 +333,7 @@ function TempRolesSection({ serverId, reloadKey }) {
                 <button className="btn btn-primary" onClick={grant} disabled={busy}>
                     {busy ? 'Granting…' : 'Grant'}
                 </button>
-            </div>
+            </div>}
 
             <p className="hint">
                 The bot removes the role automatically when the time is up — durations
@@ -331,7 +355,7 @@ function TempRolesSection({ serverId, reloadKey }) {
                                     {tempRoleExpiry(e.expiresAt)} · {new Date(Number(e.expiresAt)).toLocaleString()}
                                     {e.attempts ? ' · ⚠️ ' + e.attempts + ' failed removal attempt(s)' : ''}
                                 </span>
-                                <button className="btn btn-bad" onClick={() => remove(e)}>Remove</button>
+                                {isOwner && <button className="btn btn-bad" onClick={() => remove(e)}>Remove</button>}
                             </div>
                         );
                     })}
@@ -545,14 +569,14 @@ function MemberFileSection({ serverId, reloadKey }) {
     );
 }
 
-export default function ServerModTools({ serverId, reloadKey }) {
+export default function ServerModTools({ serverId, serverName, reloadKey, isOwner }) {
     return (
         <>
             <MemberFileSection serverId={serverId} reloadKey={reloadKey} />
-            <NotesSection serverId={serverId} reloadKey={reloadKey} />
+            <div className="mt"><NotesSection serverId={serverId} reloadKey={reloadKey} /></div>
+            {isOwner && <div className="mt"><ActionsSection serverId={serverId} serverName={serverName} /></div>}
             <InvitesSection serverId={serverId} reloadKey={reloadKey} />
-            <ActionsSection serverId={serverId} />
-            <TempRolesSection serverId={serverId} reloadKey={reloadKey} />
+            <TempRolesSection serverId={serverId} reloadKey={reloadKey} isOwner={isOwner} />
         </>
     );
 }

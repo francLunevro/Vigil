@@ -1,33 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { useAsync, useServers, useServerSelection, useDefaultServer, timeAgo, num } from '../lib.js';
+import { useAsync, useServers, useServerSelection, useUnsavedChanges, num } from '../lib.js';
 import { useLiveReload } from '../live.jsx';
-import { Card, PageHeader, ServerSelect, Skeleton, Empty, Button, Input, Textarea, Select, Badge } from '../components/ui.jsx';
+import { Card, DataTable, DateTime, Dialog, PageHeader, Empty, Button, Input, Textarea, Select, Badge, Loaded } from '../components/ui.jsx';
 import { useToast } from '../components/Toast.jsx';
 
-// Reusable inline modal — the ticket screen is modal-heavy (create/edit panel,
-// type settings, questions, live preview, counter). Styling matches the
-// existing card/field look so no extra CSS file is needed.
-function Modal({ title, onClose, children, width = 460 }) {
-    useEffect(() => {
-        const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
-
-    return (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            onClick={onClose}>
-            <div className="card" style={{ width, maxWidth: '94vw', maxHeight: '92vh', overflowY: 'auto', margin: 0 }}
-                onClick={(e) => e.stopPropagation()}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '14px 18px 0' }}>
-                    <strong>{title}</strong>
-                    <Button variant="ghost" onClick={onClose} aria-label="Close">✖</Button>
-                </div>
-                <div className="card-body">{children}</div>
-            </div>
-        </div>
-    );
+function Modal({ title, onClose, children }) {
+    return <Dialog title={title} onClose={onClose}>{children}</Dialog>;
 }
 
 function Field({ label, hint, children }) {
@@ -543,11 +522,70 @@ function SlaSettingsCard({ serverId, sla, channels, onSaved }) {
     );
 }
 
-// ──────────────────── Main screen ────────────────────
+function TicketQueue({ tickets, channels, serverId }) {
+    const [query, setQuery] = useState('');
+    const [status, setStatus] = useState('');
+    const [selected, setSelected] = useState(null);
+    const search = query.trim().replace(/^#/, '').toLowerCase();
+    const filtered = tickets.filter((ticket) => (!status || ticket.status === status)
+        && (!search || [ticket.ticketNumber, ticket.creatorTag, ticket.creatorId, ticket.panelTypeName, ticket.claimerId]
+            .some((value) => String(value ?? '').toLowerCase().includes(search))));
+    const ticket = tickets.find((record) => record.id === selected);
+    const channel = ticket && channels.find((entry) => entry.id === ticket.channelId);
+
+    return (
+        <Card title="Recent tickets" icon="ticket">
+            <p className="section-intro">Search the 50 most recent tickets, including closed conversations.</p>
+            <div className="filter-fields">
+                <label>Search tickets<Input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Ticket number, creator, type or assignee" /></label>
+                <label>Status<Select value={status} onChange={(event) => setStatus(event.target.value)}>
+                    <option value="">All statuses</option>
+                    {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </Select></label>
+            </div>
+            {filtered.length ? (
+                <DataTable label="Recent tickets" columns={['Ticket', 'Opened by', 'Status', 'Response', 'Opened']}>
+                    {filtered.map((entry) => (
+                        <tr key={entry.id}>
+                            <td><Button variant="ghost" onClick={() => setSelected(entry.id)}>Ticket #{entry.ticketNumber}</Button>
+                                <span className="record-meta">{entry.panelTypeName || 'Unspecified type'}</span></td>
+                            <td>{entry.creatorTag || entry.creatorId || 'Unknown member'}</td>
+                            <td><Badge tone={entry.status === 'closed' ? 'default' : 'good'}>{STATUS_LABEL[entry.status] || entry.status}</Badge></td>
+                            <td><SlaBadge state={entry.slaState} />
+                                <span className="record-meta">{entry.firstResponseAt ? durationLabel(entry.firstResponseMs)
+                                    : entry.status !== 'closed' && Number.isFinite(entry.waitedMs) ? durationLabel(entry.waitedMs) + ' waiting' : '—'}</span></td>
+                            <td><DateTime value={entry.createdAt} /></td>
+                        </tr>
+                    ))}
+                </DataTable>
+            ) : <Empty title={tickets.length ? 'No tickets match these filters' : 'No recent tickets'}
+                hint={tickets.length ? 'Try a different search or status.' : 'New tickets will appear here when members open them.'} />}
+            {ticket && <Dialog title={'Ticket #' + ticket.ticketNumber} onClose={() => setSelected(null)}>
+                <dl className="detail-list">
+                    <div><dt>Creator</dt><dd>{ticket.creatorTag || ticket.creatorId || 'Unknown member'}</dd></div>
+                    <div><dt>Type</dt><dd>{ticket.panelTypeName || 'Unspecified'}</dd></div>
+                    <div><dt>Status</dt><dd>{STATUS_LABEL[ticket.status] || ticket.status}</dd></div>
+                    <div><dt>Claimed by</dt><dd className="mono">{ticket.claimerId || 'Unassigned'}</dd></div>
+                    <div><dt>Opened</dt><dd><DateTime value={ticket.createdAt} /></dd></div>
+                    {ticket.firstResponseAt && <div><dt>First response</dt><dd>{durationLabel(ticket.firstResponseMs)}</dd></div>}
+                    {ticket.closedAt && <div><dt>Closed</dt><dd><DateTime value={ticket.closedAt} /></dd></div>}
+                    {ticket.closedByTag && <div><dt>Closed by</dt><dd>{ticket.closedByTag}</dd></div>}
+                    {ticket.closedReason && <div><dt>Close reason</dt><dd>{ticket.closedReason}</dd></div>}
+                </dl>
+                {channel && <a href={'https://discord.com/channels/' + encodeURIComponent(serverId) + '/' + encodeURIComponent(channel.id)}
+                    className="section-link" target="_blank" rel="noreferrer">Open channel in Discord (new tab)</a>}
+                {ticket.status === 'closed' && <p className="hint">Ticket transcripts are delivered through Discord when configured.</p>}
+            </Dialog>}
+        </Card>
+    );
+}
+
 export default function Tickets() {
-    const { data: servers } = useServers();
-    const [serverId, choose] = useServerSelection();
-    useDefaultServer(servers, serverId, choose);
+    const serversReq = useServers();
+    const { data: servers } = serversReq;
+    const [serverId] = useServerSelection();
+
     const toast = useToast();
 
     const { data, loading, error, reload } = useAsync(
@@ -557,47 +595,26 @@ export default function Tickets() {
 
     const [panelSel, setPanelSel] = useState('');
     const [typeSel, setTypeSel] = useState('');
-    const [filter, setFilter] = useState('');
+
     const [modal, setModal] = useState(null); // { kind, ...payload }
-    const [logChannel, setLogChannel] = useState('');
+    const [saving, setSaving] = useState(false);
     const [freqRoles, setFreqRoles] = useState([]);   // quick-config support roles
     const [freqCategory, setFreqCategory] = useState(''); // quick-config category
     const [freqDirty, setFreqDirty] = useState(false);
+    useUnsavedChanges(freqDirty);
 
     // Claim/transfer events arrive over SSE; refresh the recent-tickets list
     // when they do (skip while a modal is open so it isn't pulled from under
     // the user).
     useLiveReload(() => { if (!modal) reload(); });
 
-    const header = <PageHeader title="Tickets" sub="Ticket panels, types, and recent tickets" onRefresh={reload} refreshing={loading} />;
-
-    if (!serverId) {
-        return (
-            <>
-                {header}
-                <div className="toolbar"><ServerSelect servers={servers} value={serverId} onChange={choose} /></div>
-                <Empty title="Select a server" hint="Create ticket panels, configure ticket types, and view recent tickets." />
-            </>
-        );
-    }
-
-    if (loading && !data) return <>{header}<Skeleton rows={6} /></>;
-
-    if (error || !data) {
-        return (
-            <>
-                {header}
-                <div className="toolbar"><ServerSelect servers={servers} value={serverId} onChange={choose} /></div>
-                <Empty title="Could not load tickets" hint={error && error.message} />
-            </>
-        );
-    }
-
-    const config = data.config || {};
-    const panels = data.panels || [];
-    const tickets = data.tickets || [];
-    const channels = data.channels || [];
-    const roles = data.roles || [];
+    const header = <PageHeader title="Tickets" sub="Review incoming tickets and configure how members contact staff."
+        onRefresh={serverId ? reload : serversReq.reload} refreshing={serverId ? loading : serversReq.loading} />;
+    const config = data?.config || {};
+    const panels = data?.panels || [];
+    const tickets = data?.tickets || [];
+    const channels = data?.channels || [];
+    const roles = data?.roles || [];
     const categories = channels.filter((c) => c.type === 4);
     const textChannels = channels.filter((c) => c.type === 0 || c.type === 5);
 
@@ -614,26 +631,28 @@ export default function Tickets() {
         setFreqDirty(false);
     }, [type && type.id]);
 
-    const filteredTickets = filter ? tickets.filter((t) => t.status === filter) : tickets;
+    if (!serverId) return <>{header}<Loaded loading={serversReq.loading} error={serversReq.error} errorTitle="Servers unavailable">
+        <Empty title="Select a server" hint="Ticket queues and settings belong to individual servers." />
+    </Loaded></>;
+    if (!data || error) return <>{header}<Loaded loading={loading} error={error} errorTitle="Could not load tickets" /></>;
 
     async function call(fn, message) {
+        if (saving) return;
+        setSaving(true);
         try {
             await fn();
             toast(message);
             reload();
         } catch (err) {
             toast(err.message || 'Action failed', true);
+        } finally {
+            setSaving(false);
         }
     }
 
-    async function saveLogChannel(v) {
-        setLogChannel(v);
-        try {
-            await api.post('/api/server/' + serverId + '/tickets/config', { logChannelId: v || null });
-            toast('Log channel updated');
-        } catch (err) {
-            toast(err.message || 'Could not update log channel', true);
-        }
+    function saveLogChannel(channelId) {
+        return call(() => api.post('/api/server/' + serverId + '/tickets/config', { logChannelId: channelId || null }),
+            'Transcript channel updated');
     }
 
     async function saveQuickConfig() {
@@ -652,7 +671,11 @@ export default function Tickets() {
     return (
         <>
             {header}
-            <div className="toolbar"><ServerSelect servers={servers} value={serverId} onChange={choose} /></div>
+            <TicketQueue tickets={tickets} channels={channels} serverId={serverId} />
+            <div className="mt">
+                <Card title="Response times" icon="chart"><SlaOverview sla={data.sla} /></Card>
+            </div>
+            <h2 className="settings-heading">Ticket configuration</h2>
 
             <div className="grid grid-2">
                 {/* Left column: config + actions */}
@@ -664,14 +687,14 @@ export default function Tickets() {
                                 <span className="hint">Enable or disable tickets on this server</span>
                             </div>
                             <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <input type="checkbox" checked={!!config.enabled}
+                                <input type="checkbox" aria-label="Ticket system enabled" disabled={saving || loading} checked={!!config.enabled}
                                     onChange={(e) => call(() => api.post('/api/server/' + serverId + '/tickets/config', { enabled: e.target.checked }), 'Ticket system ' + (e.target.checked ? 'enabled' : 'disabled'))} />
                                 <Badge tone={config.enabled ? 'good' : 'default'}>{config.enabled ? 'Enabled' : 'Disabled'}</Badge>
                             </label>
                         </div>
                         <div className="field-block">
                             <label>Transcript log channel</label>
-                            <Select value={logChannel || config.logChannelId || ''} onChange={(e) => saveLogChannel(e.target.value)}>
+                            <Select aria-label="Transcript log channel" value={config.logChannelId || ''} disabled={saving || loading} onChange={(e) => saveLogChannel(e.target.value)}>
                                 <option value="">None</option>
                                 {textChannels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
                             </Select>
@@ -691,7 +714,7 @@ export default function Tickets() {
                                     <span className="hint">Close tickets when the creator leaves the server</span>
                                 </div>
                                 <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <input type="checkbox" checked={!!config.closeOnLeave}
+                                    <input type="checkbox" aria-label="Auto-close on leave" disabled={saving || loading} checked={!!config.closeOnLeave}
                                         onChange={(e) => call(() => api.post('/api/server/' + serverId + '/tickets/config', { closeOnLeave: e.target.checked }), 'Auto-close ' + (e.target.checked ? 'enabled' : 'disabled'))} />
                                     <Badge tone={config.closeOnLeave ? 'good' : 'default'}>{config.closeOnLeave ? 'On' : 'Off'}</Badge>
                                 </label>
@@ -705,7 +728,7 @@ export default function Tickets() {
                     <Card title={'Panel settings (' + num(panels.length) + ')'} icon="grid"
                         action={<Button onClick={() => setModal({ kind: 'panel-create' })}>+ New panel</Button>}>
                         <div className="form-row">
-                            <Select value={panel ? panel.id : ''} onChange={(e) => { setPanelSel(e.target.value); setTypeSel(''); }}>
+                            <Select aria-label="Ticket panel" value={panel ? panel.id : ''} onChange={(e) => { setPanelSel(e.target.value); setTypeSel(''); }}>
                                 <option value="">Select a panel…</option>
                                 {panels.map((p, i) => <option key={p.id} value={p.id}>{(i + 1) + ' | ' + p.name}</option>)}
                             </Select>
@@ -714,17 +737,16 @@ export default function Tickets() {
                         {!panel ? <p className="hint">No panel selected. Select one above or create a new one.</p> : (
                             <>
                                 <div className="row-actions mt">
-                                    <Button variant="ghost" onClick={() => setModal({ kind: 'preview' })}>👁 Preview</Button>
-                                    <Button variant="ghost" onClick={() => setModal({ kind: 'preview' })}>📨 Send</Button>
-                                    <Button variant="ghost" onClick={() => call(() => api.post('/api/server/' + serverId + '/tickets/panels/' + panel.id + '/clone'), 'Panel cloned')}>🔄 Clone</Button>
-                                    <Button variant="ghost" onClick={() => setModal({ kind: 'panel-edit' })}>✏️ Rename/Edit</Button>
-                                    <Button variant="ghost" onClick={() => setModal({ kind: 'count' })}>🔢 Set count</Button>
-                                    <Button variant="ghost" onClick={() => { if (window.confirm('Delete this panel and all its types? This cannot be undone.')) call(() => api.del('/api/server/' + serverId + '/tickets/panels/' + panel.id), 'Panel deleted'); }}>✖ Delete</Button>
+                                    <Button variant="ghost" onClick={() => setModal({ kind: 'preview' })}>Preview and send</Button>
+                                    <Button variant="ghost" onClick={() => call(() => api.post('/api/server/' + serverId + '/tickets/panels/' + panel.id + '/clone'), 'Panel cloned')}>Clone</Button>
+                                    <Button variant="ghost" onClick={() => setModal({ kind: 'panel-edit' })}>Edit panel</Button>
+                                    <Button variant="ghost" onClick={() => setModal({ kind: 'count' })}>Set count</Button>
+                                    <Button variant="ghost" onClick={() => { if (window.confirm('Delete this panel and all its types? This cannot be undone.')) call(() => api.del('/api/server/' + serverId + '/tickets/panels/' + panel.id), 'Panel deleted'); }}>Delete panel</Button>
                                 </div>
 
                                 {/* Ticket type picker */}
                                 <div className="form-row mt">
-                                    <Select value={type ? type.id : ''} onChange={(e) => setTypeSel(e.target.value)}>
+                                    <Select aria-label="Ticket type" value={type ? type.id : ''} onChange={(e) => setTypeSel(e.target.value)}>
                                         {types.length === 0 && <option value="">No types yet</option>}
                                         {types.map((t) => <option key={t.id} value={t.id}>{(t.emoji || '🎫') + ' ' + t.name}</option>)}
                                     </Select>
@@ -740,9 +762,9 @@ export default function Tickets() {
                                             <div className="kv"><span>Name format</span><strong>{type.ticket_name_format || 'ticket-{username}-{number}'}</strong></div>
                                         </div>
                                         <div className="row-actions mt">
-                                            <Button variant="ghost" onClick={() => setModal({ kind: 'type-edit' })}>⚙️ Edit settings</Button>
-                                            <Button variant="ghost" onClick={() => setModal({ kind: 'questions' })}>📝 Questions</Button>
-                                            <Button variant="ghost" onClick={() => { if (window.confirm('Delete this ticket type? This cannot be undone.')) call(() => api.del('/api/server/' + serverId + '/tickets/panels/' + panel.id + '/types/' + type.id), 'Type deleted'); }}>🗑️ Delete</Button>
+                                            <Button variant="ghost" onClick={() => setModal({ kind: 'type-edit' })}>Edit type</Button>
+                                            <Button variant="ghost" onClick={() => setModal({ kind: 'questions' })}>Questions</Button>
+                                            <Button variant="ghost" onClick={() => { if (window.confirm('Delete this ticket type? This cannot be undone.')) call(() => api.del('/api/server/' + serverId + '/tickets/panels/' + panel.id + '/types/' + type.id), 'Type deleted'); }}>Delete type</Button>
                                         </div>
                                     </div>
                                 )}
@@ -756,7 +778,7 @@ export default function Tickets() {
                                     </div>
                                     <div className="field-block">
                                         <label>Category created/opened</label>
-                                        <Select value={freqCategory} onChange={(e) => { setFreqCategory(e.target.value); setFreqDirty(true); }}>
+                                        <Select aria-label="Ticket category" value={freqCategory} onChange={(e) => { setFreqCategory(e.target.value); setFreqDirty(true); }}>
                                             <option value="">None</option>
                                             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                                         </Select>
@@ -777,58 +799,6 @@ export default function Tickets() {
                         )}
                     </Card>
                 </div>
-            </div>
-
-            {/* Recent tickets */}
-            <div className="mt">
-                <Card title={'Recent tickets (' + num(tickets.length) + ')'} icon="bell">
-                    <div className="row-actions">
-                        {['', 'open', 'claimed', 'closed'].map((f) => (
-                            <Button key={f || 'all'} variant={filter === f ? 'primary' : 'ghost'} onClick={() => setFilter(f)}>
-                                {f === '' ? 'All' : STATUS_LABEL[f]}
-                            </Button>
-                        ))}
-                        <span className="hint">{filteredTickets.filter((t) => t.status === 'open').length} open</span>
-                    </div>
-                    {filteredTickets.length === 0
-                        ? <Empty title={tickets.length ? 'No ' + (filter || '') + ' tickets yet' : 'No tickets have been created yet.'} />
-                        : (
-                            <div className="rows">
-                                {filteredTickets.slice(0, 15).map((t) => (
-                                    <div className="dist" key={t.id}>
-                                        <div style={{ minWidth: 0 }}>
-                                            <strong>#{t.ticketNumber} {t.creatorTag || 'Unknown'}</strong>
-                                            {t.panelTypeName ? <span className="hint"> · {t.panelTypeName}</span> : null}
-                                            {t.status !== 'closed' && (
-                                                <div className="hint">
-                                                    waiting {durationLabel(t.waitedMs)}
-                                                    {t.slaBreached ? ' · past the target' : ''}
-                                                    {!t.slaBreached && t.firstResponseAt ? ' · answered ' + durationLabel(t.firstResponseMs) + ' after opening' : ''}
-                                                </div>
-                                            )}
-                                            {t.status === 'closed' && t.closedAt && (
-                                                <div className="hint">closed {timeAgo(t.closedAt)}{t.closedByTag ? ' by ' + t.closedByTag : ''}{t.closedReason ? ' · ' + t.closedReason : ''}</div>
-                                            )}
-                                            {t.status === 'closed' && t.firstResponseAt && (
-                                                <div className="hint">first response {durationLabel(t.firstResponseMs)} after opening</div>
-                                            )}
-                                        </div>
-                                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            {t.status !== 'closed' && <SlaBadge state={t.slaState} />}
-                                            <Badge tone={t.status === 'open' ? 'good' : t.status === 'claimed' ? 'warn' : 'default'}>{STATUS_LABEL[t.status] || t.status}</Badge>
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                </Card>
-            </div>
-
-            {/* Response times (SLA) */}
-            <div className="mt">
-                <Card title="Response times" icon="chart">
-                    <SlaOverview sla={data.sla} />
-                </Card>
             </div>
 
             {/* Modals */}

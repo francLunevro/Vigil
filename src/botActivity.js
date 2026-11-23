@@ -33,7 +33,7 @@ function logActivity(type, data = {}) {
 
 // Newest first, guild-filtered when a scope is supplied. Rows without a guild
 // id are withheld from scoped callers (fail closed), matching the SSE stream.
-function getActivity({ scopedGuildIds = null, limit = 50, since = 0 } = {}) {
+function getActivity({ scopedGuildIds = null, limit = 50, since = 0, throwOnError = false } = {}) {
     try {
         const db = getDb();
         const rows = db.prepare('SELECT id, type, data, timestamp FROM bot_activity WHERE timestamp > ? ORDER BY timestamp DESC, id DESC LIMIT 1000')
@@ -58,6 +58,7 @@ function getActivity({ scopedGuildIds = null, limit = 50, since = 0 } = {}) {
         }
         return events;
     } catch (err) {
+        if (throwOnError) throw err;
         logError(err, 'botActivity', 'read');
         return [];
     }

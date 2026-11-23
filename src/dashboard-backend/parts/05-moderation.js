@@ -533,7 +533,10 @@ function register(app, ctx) {
         const action = req.query.action || null;
         const search = req.query.q || null;
         let rows;
-        if (search) {
+        if (search && action) {
+            rows = db.prepare('SELECT * FROM message_log WHERE guild_id = ? AND content LIKE ? AND action = ? ORDER BY logged_at DESC LIMIT ?')
+                .all(guild.id, '%' + search + '%', action, limit);
+        } else if (search) {
             rows = db.prepare('SELECT * FROM message_log WHERE guild_id = ? AND content LIKE ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, '%' + search + '%', limit);
         } else if (action) {
             rows = db.prepare('SELECT * FROM message_log WHERE guild_id = ? AND action = ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, action, limit);
@@ -664,6 +667,7 @@ function register(app, ctx) {
         const type = req.query.type || 'all';
 
         const entries = [];
+        let discordUnavailable = false;
 
         // 1. Discord's native audit log
         if (type === 'all' || type === 'discord') {
@@ -708,7 +712,9 @@ function register(app, ctx) {
                         timestamp: e.createdTimestamp,
                     });
                 }
-            } catch {}
+            } catch {
+                discordUnavailable = true;
+            }
         }
 
         // 2. Bot's mod cases
@@ -790,7 +796,9 @@ function register(app, ctx) {
 
         // Sort by timestamp descending, limit results
         entries.sort((a, b) => b.timestamp - a.timestamp);
-        res.json(entries.slice(0, limit));
+        const feed = entries.slice(0, limit);
+        if (req.query.format === 'report') return res.json({ entries: feed, discordUnavailable });
+        res.json(feed);
     });
 }
 

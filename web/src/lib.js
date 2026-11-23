@@ -1,36 +1,51 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 
 // ──────────────────── Data fetching ────────────────────
 // Runs `fn` on mount and whenever `deps` change, and exposes loading / error /
 // reload. A monotonically increasing sequence guards against an older request
 // resolving after a newer one (a fast refresh button clicking twice).
-export function useAsync(fn, deps = []) {
-    const [state, setState] = useState({ data: null, loading: true, error: null });
+const LOADING = { data: null, loading: true, error: null };
+
+export function useAsync(fn, deps = [], { keepDataOnError = false } = {}) {
+    const [state, setState] = useState(LOADING);
     const seq = useRef(0);
+    const request = useCallback(fn, deps);
+    const activeRequest = useRef(null);
 
     const run = useCallback(() => {
+        if (activeRequest.current !== request) return;
         const id = ++seq.current;
-        setState((s) => ({ data: s.data, loading: true, error: null }));
+        setState((s) => ({ ...LOADING, request, data: s.request === request ? s.data : null }));
         Promise.resolve()
-            .then(fn)
-            .then((data) => { if (id === seq.current) setState({ data, loading: false, error: null }); })
-            .catch((error) => { if (id === seq.current) setState({ data: null, loading: false, error }); });
-        // fn is intentionally not a dependency — callers pass its deps.
-    }, deps);
+            .then(request)
+            .then((data) => { if (id === seq.current) setState({ request, data, loading: false, error: null }); })
+            .catch((error) => {
+                if (id === seq.current) setState((previous) => ({
+                    request,
+                    loading: false,
+                    data: keepDataOnError && previous.request === request ? previous.data : null,
+                    error,
+                }));
+            });
+    }, [request, keepDataOnError]);
 
-    useEffect(() => { run(); }, [run]);
-    return { ...state, reload: run };
+    useEffect(() => {
+        activeRequest.current = request;
+        run();
+        return () => { activeRequest.current = null; seq.current += 1; };
+    }, [run, request]);
+    return { ...(state.request === request ? state : LOADING), reload: run };
 }
 
 // ──────────────────── Server selection ────────────────────
 // Several screens (Moderation, Insights, …) are scoped to one server. The
 // selection is shared via localStorage so switching screens doesn't reset it.
-export function useServers() {
-    return useAsync(() => api.get('/api/servers').catch(() => []), []);
-}
+export const WorkspaceContext = createContext(null);
+export const SessionContext = createContext(null);
+export const PendingChangesContext = createContext(null);
 
-export function useServerSelection() {
+export function useStoredServer() {
     const [serverId, setServerId] = useState(() => {
         try { return localStorage.getItem('vigil-server') || ''; } catch { return ''; }
     });
@@ -39,6 +54,29 @@ export function useServerSelection() {
         try { localStorage.setItem('vigil-server', id || ''); } catch { /* private mode */ }
     }, []);
     return [serverId, choose];
+}
+
+export function useServers() {
+    return useContext(WorkspaceContext).servers;
+}
+
+export function useServerSelection() {
+    const { serverId, choose } = useContext(WorkspaceContext);
+    return [serverId, choose];
+}
+
+export function useSession() {
+    return useContext(SessionContext);
+}
+
+export function useUnsavedChanges(dirty) {
+    const changes = useContext(PendingChangesContext);
+    useEffect(() => {
+        if (!changes || !dirty) return undefined;
+        const edit = Symbol();
+        changes.add(edit);
+        return () => { changes.delete(edit); };
+    }, [changes, dirty]);
 }
 
 // Text-like channels for a guild (text / announcement / forum), used by the
@@ -63,15 +101,23 @@ export function useDefaultServer(servers, serverId, choose) {
 // The dashboard is a single page with section tabs, not URL-addressed pages.
 // Hash routing keeps deep links and the back button working without needing a
 // server-side SPA fallback, which matters when the bot serves static files.
-export function useHashRoute(fallback = 'overview') {
+export function useHashRoute(fallback = 'overview', confirmLeave = null) {
     const read = () => window.location.hash.replace(/^#\/?/, '') || fallback;
     const [route, setRoute] = useState(read);
 
     useEffect(() => {
-        const onChange = () => setRoute(read());
+        const onChange = () => {
+            const next = read();
+            if (next === route) return;
+            if (confirmLeave && !confirmLeave()) {
+                window.history.replaceState(null, '', '#/' + route);
+                return;
+            }
+            setRoute(next);
+        };
         window.addEventListener('hashchange', onChange);
         return () => window.removeEventListener('hashchange', onChange);
-    }, []);
+    }, [route, fallback, confirmLeave]);
 
     const navigate = useCallback((id) => {
         if (read() === id) return;

@@ -14,10 +14,13 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-tenant-scope-'));
 process.env.DATA_DIR = tmp;
 process.env.UPLOADS_DIR = path.join(tmp, 'uploads');
 process.env.OWNER_ID = 'owner-user';
+const writeOnlyUser = '200000000000000012';
+process.env.DASHBOARD_STAFF_CAPABILITIES = JSON.stringify({ [writeOnlyUser]: ['records:write'] });
 
 const { createDashboard, setDashboardClient, addDashUser } = require('../src/dashboard');
 const { getDb, closeDb } = require('../src/db');
 const { recordJoin } = require('../src/stats');
+const { createBanAppeal } = require('../src/banAppeals');
 
 function makeGuild(id, name, memberCount) {
     return {
@@ -116,6 +119,30 @@ test('status reports only the granted guild counters and hides host vitals', asy
     assert.strictEqual(res.body.memory, null);
     assert.strictEqual(res.body.hostname, null);
     assert.strictEqual(res.body.nodeVersion, null);
+});
+
+test('server overview returns only the selected guild and respects the appeal read capability', async () => {
+    createBanAppeal(guildA.id, 'user-a1', 'Appealing member', 'Reason', 'Please review');
+    const { accessToken } = addDashUser(writeOnlyUser, 'test');
+    getDb().prepare('INSERT INTO dash_user_guilds (user_id, guild_id, granted_at) VALUES (?, ?, ?)')
+        .run(writeOnlyUser, guildA.id, Date.now());
+    const login = await request('POST', '/api/login', { body: { discordId: writeOnlyUser, accessToken } });
+    assert.strictEqual(login.status, 200);
+    const limited = { Cookie: cookieFrom(login) };
+    const overviewUrl = '/api/server/' + guildA.id + '/overview';
+    const res = await request('GET', overviewUrl, { headers: limited });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.memberCount, 10);
+    assert.strictEqual(res.body.growth.totalJoins, 2);
+    assert.ok(res.body.activity.length > 0);
+    assert.ok(res.body.activity.every(({ guildId }) => guildId === guildA.id));
+    assert.ok(!Object.hasOwn(res.body, 'pendingAppeals'));
+    assert.strictEqual((await request('GET', '/api/server/' + guildA.id + '/ban-appeals/stats', { headers: limited })).status, 403);
+    assert.strictEqual((await request('GET', '/api/server/' + guildB.id + '/overview', { headers: limited })).status, 403);
+
+    const allowed = await request('GET', overviewUrl, { headers: { Cookie: scopedCookie } });
+    assert.strictEqual(allowed.status, 200);
+    assert.strictEqual(allowed.body.pendingAppeals, 1);
 });
 
 test('server comparison, aggregate stats and export are scoped to granted guilds', async () => {

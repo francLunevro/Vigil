@@ -1,136 +1,123 @@
-import { useMemo } from 'react';
+import { useState } from 'react';
 import { api } from '../api.js';
-import { useAsync, useServers, useServerSelection, useDefaultServer, num, timeAgo } from '../lib.js';
-import { Card, Grid, StatCard, PageHeader, ServerSelect, Skeleton, Empty, Badge } from '../components/ui.jsx';
+import { useAsync, useServers, useServerSelection, useSession, num } from '../lib.js';
+import { Badge, Button, Card, DataTable, DateTime, Dialog, Empty, Input, Loaded, PageHeader, Select } from '../components/ui.jsx';
 
-// One colour per case type, matching the vanilla dashboard's palette.
-const ACTION_COLORS = {
-    warn: '#f1c40f', kick: '#e67e22', ban: '#ed4245', timeout: '#9b59b6',
-    unban: '#3ba55c', tempban: '#e74c3c', lock: '#3498db', unlock: '#2ecc71',
-    purge: '#95a5a6', temprole: '#5865f2', note: '#5865f2',
-};
-const actionColor = (action) => ACTION_COLORS[action] || '#5865f2';
+const tone = (action) => ['ban', 'kick', 'tempban'].includes(action) ? 'bad'
+    : ['warn', 'timeout'].includes(action) ? 'warn' : 'default';
+
+function CaseDetails({ record, onClose }) {
+    return (
+        <Dialog title={'Case #' + record.caseNumber} onClose={onClose}>
+            <dl className="detail-list">
+                <div><dt>Action</dt><dd><Badge tone={tone(record.actionType)}>{record.actionType}</Badge></dd></div>
+                <div><dt>Target user</dt><dd className="mono">{record.userId || 'Unknown'}</dd></div>
+                <div><dt>Moderator</dt><dd>{record.moderatorTag || 'Unknown'}</dd></div>
+                <div><dt>Status</dt><dd>{record.active ? 'Active' : 'Closed'}</dd></div>
+                <div><dt>Recorded</dt><dd><DateTime value={record.createdAt} /></dd></div>
+            </dl>
+            <h3>Reason excerpt</h3>
+            <p className="record-reason">{record.reason || 'No reason recorded.'}</p>
+        </Dialog>
+    );
+}
+
+function Cases({ records }) {
+    const [query, setQuery] = useState('');
+    const [action, setAction] = useState('');
+    const [status, setStatus] = useState('');
+    const [date, setDate] = useState('');
+    const [selected, setSelected] = useState('');
+    const q = query.trim().replace(/^#/, '').toLowerCase();
+    const types = [...new Set(records.map((record) => record.actionType))];
+    const filtered = records.filter((record) =>
+        (!q || [record.caseNumber, record.userId, record.moderatorTag, record.reason]
+            .some((value) => String(value ?? '').toLowerCase().includes(q)))
+        && (!action || record.actionType === action)
+        && (!status || record.active === (status === 'active'))
+        && (!date || (record.createdAt && record.createdAt >= new Date(date + 'T00:00:00').getTime()))
+    );
+    const detail = records.find((record) => record.id === selected);
+
+    return (
+        <Card title="Recent cases" icon="log">
+            <p className="section-intro">Search and filter the 15 most recent cases for this server.</p>
+            <div className="filter-fields">
+                <label>Search cases<Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Case number, user ID, moderator or reason" /></label>
+                <label>Action<Select value={action} onChange={(event) => setAction(event.target.value)}>
+                    <option value="">All actions</option>
+                    {types.map((type) => <option key={type} value={type}>{type}</option>)}
+                </Select></label>
+                <label>Status<Select value={status} onChange={(event) => setStatus(event.target.value)}>
+                    <option value="">All statuses</option><option value="active">Active</option><option value="closed">Closed</option>
+                </Select></label>
+                <label>Recorded on or after<Input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
+            </div>
+            {filtered.length ? (
+                <DataTable label="Recent moderation cases" columns={['Case', 'Target', 'Moderator', 'Status', 'Recorded']}>
+                    {filtered.map((record) => (
+                        <tr key={record.id}>
+                            <td><Button variant="ghost" onClick={() => setSelected(record.id)}>Case #{record.caseNumber}</Button>
+                                <span className="record-meta"><Badge tone={tone(record.actionType)}>{record.actionType}</Badge></span></td>
+                            <td className="mono">{record.userId || 'Unknown'}</td>
+                            <td>{record.moderatorTag || 'Unknown'}</td>
+                            <td>{record.active ? 'Active' : 'Closed'}</td>
+                            <td><DateTime value={record.createdAt} /></td>
+                        </tr>
+                    ))}
+                </DataTable>
+            ) : <Empty title={records.length ? 'No cases match these filters' : 'No recent cases'}
+                hint={records.length ? 'Change a filter or search for another member.' : 'Moderation cases will appear as actions are recorded.'} />}
+            {detail && <CaseDetails record={detail} onClose={() => setSelected('')} />}
+        </Card>
+    );
+}
 
 export default function Moderation() {
-    const { data: servers } = useServers();
-    const [serverId, choose] = useServerSelection();
-    useDefaultServer(servers, serverId, choose);
-
+    const servers = useServers();
+    const [serverId] = useServerSelection();
+    const session = useSession();
     const { data, loading, error, reload } = useAsync(
-        () => (serverId ? api.get('/api/server/' + serverId + '/modstats') : Promise.resolve(null)),
+        () => serverId ? api.get('/api/server/' + serverId + '/modstats') : null,
         [serverId]
     );
 
-    const serverName = useMemo(() => {
-        const s = (servers || []).find((x) => x.id === serverId);
-        return s ? s.name : serverId;
-    }, [servers, serverId]);
-
-    const header = (
-        <PageHeader title="Moderation" sub="Cases and stats across servers" onRefresh={reload} refreshing={loading} />
-    );
-
-    if (!serverId) {
-        return (
-            <>
-                {header}
-                <div className="toolbar">
-                    <ServerSelect servers={servers} value={serverId} onChange={choose} />
-                </div>
-                <Empty title="Select a server" hint="Moderation stats are per-server." />
-            </>
-        );
-    }
-
-    if (loading && !data) {
-        return <>{header}<Skeleton rows={5} /></>;
-    }
-
-    if (error || !data) {
-        return (
-            <>
-                {header}
-                <div className="toolbar">
-                    <ServerSelect servers={servers} value={serverId} onChange={choose} />
-                </div>
-                <Empty title="Could not load moderation data" hint={error && error.message} />
-            </>
-        );
-    }
-
-    const byType = data.byType || [];
-    const recent = data.recent || [];
-    const topWarned = data.topWarned || [];
-
     return (
         <>
-            {header}
-            <div className="toolbar">
-                <ServerSelect servers={servers} value={serverId} onChange={choose} />
-            </div>
-
-            <Grid cols={4}>
-                <StatCard label="Total Cases" value={num(data.total)} sub={(data.active || 0) + ' active'} />
-                <StatCard label="Case Types" value={num(byType.length)} sub="Unique action types" />
-                <StatCard label="Server" value={<span className="stat-truncate">{serverName}</span>} sub="Selected" />
-                <StatCard label="Recent" value={num(recent.length)} sub="Last 15 cases" />
-            </Grid>
-
-            <Grid cols={2} className="mt">
-                <Card title="By Type" icon="shield">
-                    {byType.length === 0
-                        ? <Empty title="No actions recorded" />
-                        : (
-                            <div className="rows">
-                                {byType.map((t) => (
-                                    <div className="dist" key={t.action}>
-                                        <span className="dist-dot" style={{ background: actionColor(t.action) }} />
-                                        <span className="dist-name">{t.action}</span>
-                                        <span className="dist-count">{num(t.count)}</span>
-                                    </div>
-                                ))}
+            <PageHeader title="Moderation cases" sub="Review actions and warnings for the selected server."
+                onRefresh={serverId ? reload : servers.reload} refreshing={serverId ? loading : servers.loading} />
+            {!serverId ? <Loaded loading={servers.loading} error={servers.error} errorTitle="Servers unavailable">
+                <Empty title="Select a server" hint="Moderation cases belong to individual servers." />
+            </Loaded> : (
+                <Loaded loading={loading && !data} error={error} errorTitle="Could not load moderation cases">
+                    {data && (
+                        <>
+                            <div className="case-summary">
+                                <dl className="readouts growth-totals">
+                                    <div><dt>Total cases</dt><dd>{num(data.total)}</dd></div>
+                                    <div><dt>Active cases</dt><dd>{num(data.active)}</dd></div>
+                                </dl>
+                                <a className="btn btn-ghost" href={'#/server/' + serverId + '/modtools'}>
+                                    {session?.scoped === false ? 'Open moderation tools' : 'Look up a member'}
+                                </a>
                             </div>
-                        )}
-                </Card>
-
-                <Card title="Most Warned Users" icon="alert">
-                    {topWarned.length === 0
-                        ? <Empty title="No warnings yet" />
-                        : (
-                            <div className="rows">
-                                {topWarned.map((u, i) => (
-                                    <div className="dist" key={u.userId}>
-                                        <span className="dist-rank">{['🥇', '🥈', '🥉'][i] || (i + 1)}</span>
-                                        <span className="dist-name">{u.tag || u.userId}</span>
-                                        <span className="dist-count">{num(u.count)}</span>
-                                    </div>
-                                ))}
+                            <Cases records={data.recent || []} />
+                            <div className="grid grid-2 mt">
+                                <Card title="Actions by type" icon="shield">
+                                    {data.byType?.length ? data.byType.map((entry) => (
+                                        <div className="kv" key={entry.action}><span>{entry.action}</span><strong>{num(entry.count)}</strong></div>
+                                    )) : <p className="hint">No actions recorded.</p>}
+                                </Card>
+                                <Card title="Members with the most warnings" icon="users">
+                                    {data.topWarned?.length ? data.topWarned.map((member) => (
+                                        <div className="kv" key={member.userId}><span>{member.tag || member.userId}</span><strong>{num(member.count)}</strong></div>
+                                    )) : <p className="hint">No warnings recorded.</p>}
+                                </Card>
                             </div>
-                        )}
-                </Card>
-            </Grid>
-
-            <div className="mt">
-                <Card title="Recent Cases" icon="shield">
-                    {recent.length === 0
-                        ? <Empty title="No recent cases" hint="Moderation actions will appear here." />
-                        : (
-                            <div className="rows">
-                                {recent.map((c) => (
-                                    <div className="dist" key={c.id}>
-                                        <Badge tone="default">{c.actionType}</Badge>
-                                        <span className="dist-name">
-                                            #{c.caseNumber} · {c.reason || 'No reason'}
-                                        </span>
-                                        <span className="dist-meta">
-                                            {c.active ? 'Active' : 'Closed'} · by {(c.moderatorTag || 'unknown').split('#')[0]} · {timeAgo(c.createdAt)}
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                </Card>
-            </div>
+                        </>
+                    )}
+                </Loaded>
+            )}
         </>
     );
 }

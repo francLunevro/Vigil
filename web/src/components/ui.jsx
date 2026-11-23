@@ -1,9 +1,18 @@
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useToast } from './Toast.jsx';
 
 // A tiny inline icon set — same paths the vanilla dashboard used, extracted so
 // screens stop embedding SVG strings. Unknown names fall back to a dot so a
 // typo degrades instead of crashing.
 const PATHS = {
+    vigil: <><path d="M3 4h4l5 12 5-12h4l-7 16h-4z" /><path d="M10 4h4" /></>,
+    search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></>,
+    arrow: <path d="M4 12h15m-6-6 6 6-6 6" />,
+    close: <path d="m6 6 12 12M18 6 6 18" />,
+    ticket: <path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4zM14 6v3m0 2v2m0 2v3" />,
+    log: <><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8m-8 4h8m-8 4h5" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    moonlit: <path d="M20.5 14A8.5 8.5 0 1 1 10 3.5 7 7 0 0 0 20.5 14Z" />,
     grid: <><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></>,
     chart: <><path d="M18 20V10" /><path d="M12 20V4" /><path d="M6 20v-6" /></>,
     pulse: <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />,
@@ -42,7 +51,7 @@ export function Card({ title, icon, children, className = '', action }) {
             {title && (
                 <header className="card-head">
                     {icon && <Icon name={icon} />}
-                    <span>{title}</span>
+                    <h2>{title}</h2>
                     {action && <div className="card-action">{action}</div>}
                 </header>
             )}
@@ -112,9 +121,9 @@ export function PageHeader({ title, sub, onRefresh, refreshing }) {
     );
 }
 
-export function Button({ variant = 'primary', icon, children, ...rest }) {
+export function Button({ variant = 'primary', icon, children, className = '', type = 'button', ...rest }) {
     return (
-        <button className={'btn btn-' + variant} {...rest}>
+        <button type={type} className={'btn btn-' + variant + ' ' + className} {...rest}>
             {icon && <Icon name={icon} size={14} />}
             {children}
         </button>
@@ -129,7 +138,7 @@ export function Select({ children, ...rest }) {
 // itself so callers only pass the servers, the current id, and a setter.
 export function ServerSelect({ servers, value, onChange, label = 'Select a server…' }) {
     return (
-        <Select value={value} onChange={(e) => onChange(e.target.value)}>
+        <Select aria-label="Server" value={value} onChange={(e) => onChange(e.target.value)}>
             <option value="">{label}</option>
             {(servers || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </Select>
@@ -139,7 +148,7 @@ export function ServerSelect({ servers, value, onChange, label = 'Select a serve
 // Channel dropdown fed by useTextChannels(guildId).
 export function ChannelSelect({ channels, value, onChange, label = 'Select channel…', style }) {
     return (
-        <Select value={value} onChange={(e) => onChange(e.target.value)} style={style}>
+        <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={style}>
             <option value="">{label}</option>
             {(channels || []).map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
         </Select>
@@ -154,10 +163,10 @@ export function Input(props) {
     return <input className="input" {...props} />;
 }
 
-export function Empty({ title, hint }) {
+export function Empty({ title, hint, error = false }) {
     return (
-        <div className="empty">
-            <Icon name="alert" size={22} />
+        <div className={'empty' + (error ? ' empty-error' : '')} role={error ? 'alert' : undefined}>
+            <Icon name={error ? 'alert' : 'layers'} size={19} />
             <p>{title}</p>
             {hint && <p className="empty-hint">{hint}</p>}
         </div>
@@ -166,7 +175,7 @@ export function Empty({ title, hint }) {
 
 export function Skeleton({ rows = 3 }) {
     return (
-        <div className="skeleton">
+        <div className="skeleton" role="status" aria-label="Loading">
             {Array.from({ length: rows }, (_, i) => (
                 <div className="sk-line" key={i} style={{ width: (60 + (i % 3) * 15) + '%' }} />
             ))}
@@ -181,7 +190,7 @@ export function Skeleton({ rows = 3 }) {
 // doesn't flash the skeleton over content already on screen, and the server's
 // own message beats the generic hint when there is one.
 export function Loaded({ error, loading, empty, errorTitle, errorHint, emptyHint, rows = 3, children }) {
-    if (error) return <Empty title={errorTitle} hint={(error && error.message) || errorHint} />;
+    if (error) return <Empty error title={errorTitle} hint={error.message || errorHint} />;
     if (loading) return <Skeleton rows={rows} />;
     if (empty) return <p className="hint">{emptyHint}</p>;
     return children;
@@ -189,4 +198,67 @@ export function Loaded({ error, loading, empty, errorTitle, errorHint, emptyHint
 
 export function Badge({ children, tone = 'default' }) {
     return <span className={'badge badge-' + tone}>{children}</span>;
+}
+
+export function ServerIcon({ server, className = '' }) {
+    const [failed, setFailed] = useState(false);
+    const initials = server?.name?.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('');
+    return (
+        <span className={'server-mark ' + className} aria-hidden="true">
+            {server?.icon && !failed
+                ? <img src={server.icon} alt="" onError={() => setFailed(true)} />
+                : initials || <Icon name="server" />}
+        </span>
+    );
+}
+
+export function Status({ children, tone = 'default' }) {
+    return <span className={'status status-' + tone}><span aria-hidden="true" />{children}</span>;
+}
+
+export function DateTime({ value }) {
+    const date = value ? new Date(value) : null;
+    if (!date || !Number.isFinite(date.getTime())) return '—';
+    return <time dateTime={date.toISOString()}>{date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>;
+}
+
+export function DataTable({ label, columns, children }) {
+    return (
+        <div className="table-scroll" role="region" aria-label={label} tabIndex={0}>
+            <table className="data-table">
+                <caption className="sr-only">{label}</caption>
+                <thead><tr>{columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
+                <tbody>{children}</tbody>
+            </table>
+        </div>
+    );
+}
+
+export function Dialog({ title, onClose, children, className = '', busy = false }) {
+    const id = useId();
+    const ref = useRef(null);
+    useLayoutEffect(() => {
+        const node = ref.current;
+        const trigger = document.activeElement;
+        node.showModal();
+        return () => {
+            node.close();
+            if (trigger?.isConnected && document.activeElement === document.body) {
+                trigger.focus({ preventScroll: true });
+            }
+        };
+    }, []);
+    return (
+        <dialog ref={ref} aria-labelledby={id} className={'dialog ' + className}
+            onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
+            onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+            <div className="dialog-content">
+                <header className="dialog-head">
+                    <h2 id={id}>{title}</h2>
+                    <Button type="button" variant="ghost" icon="close" aria-label="Close dialog" disabled={busy} onClick={onClose} />
+                </header>
+                {children}
+            </div>
+        </dialog>
+    );
 }

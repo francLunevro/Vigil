@@ -9,9 +9,10 @@ const { getGuildStats } = require('../../stats');
 const { formatUptime } = require('../../helpers');
 const { getClient } = require('../core');
 const { logActivity, getActivity } = require('../../botActivity');
+const { getBanAppealCount } = require('../../banAppeals');
 
 function register(app, ctx) {
-    const { requireAuth, requireOwner, getScopedGuildIds, getLiveGuildScope } = ctx;
+    const { requireAuth, requireOwner, getScopedGuildIds, getLiveGuildScope, hasRecordCapability } = ctx;
 
     // ── Bot Activity Timeline ──
     app.get('/api/activity/timeline', requireAuth, (req, res) => {
@@ -185,6 +186,36 @@ function register(app, ctx) {
     app.get('/api/activity', requireAuth, (req, res) => {
         const limit = Math.min(parseInt(req.query.limit) || 50, 200);
         res.json(getActivity({ scopedGuildIds: getScopedGuildIds(req), limit }));
+    });
+
+    app.get('/api/server/:id/overview', requireAuth, (req, res) => {
+        const client = getClient();
+        if (!client) return res.status(503).json({ error: 'Bot not ready' });
+        const guild = client.guilds.cache.get(req.params.id);
+        if (!guild) return res.status(404).json({ error: 'Server not found' });
+
+        try {
+            const db = getDb();
+            const { count: openTickets } = db.prepare(
+                "SELECT COUNT(*) AS count FROM tickets WHERE guild_id = ? AND status IN ('open', 'claimed')"
+            ).get(guild.id);
+            const { count: activeCases } = db.prepare(
+                'SELECT COUNT(*) AS count FROM mod_cases WHERE guild_id = ? AND active = 1'
+            ).get(guild.id);
+            const { totalJoins, totalLeaves, dailySnapshots } = getGuildStats(guild.id);
+
+            res.json({
+                memberCount: guild.memberCount,
+                openTickets,
+                activeCases,
+                pendingAppeals: hasRecordCapability(req, 'records:read') ? getBanAppealCount(guild.id, 'pending') : undefined,
+                growth: { totalJoins, totalLeaves, snapshots: dailySnapshots.slice(-14) },
+                activity: getActivity({ scopedGuildIds: new Set([guild.id]), limit: 8, throwOnError: true }),
+            });
+        } catch (err) {
+            logError(err, 'dashboard', 'server overview');
+            res.status(500).json({ error: 'Could not load server overview' });
+        }
     });
 
     // ── System Info ──

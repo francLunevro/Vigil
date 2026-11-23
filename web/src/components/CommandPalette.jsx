@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Icon } from './ui.jsx';
+import { Dialog, Icon } from './ui.jsx';
 
 // ──────────────────── Command palette (Ctrl+K) ────────────────────
 // Port of the vanilla motion-layer palette: a fuzzy-filtered list of every
@@ -59,7 +59,7 @@ export default function CommandPalette({ open, onClose, navigate, sections }) {
     }
 
     function onKeyDown(e) {
-        if (e.key === 'ArrowDown') {
+        if (e.key === 'ArrowDown' && items.length) {
             e.preventDefault();
             setSelected((s) => Math.min(s + 1, items.length - 1));
         } else if (e.key === 'ArrowUp') {
@@ -68,22 +68,20 @@ export default function CommandPalette({ open, onClose, navigate, sections }) {
         } else if (e.key === 'Enter') {
             e.preventDefault();
             choose(items[selected]);
-        } else if (e.key === 'Escape') {
-            e.preventDefault();
-            onClose();
         }
     }
 
     return (
-        <div className="palette-overlay" onMouseDown={onClose}>
-            <div className="palette" onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
+        <Dialog title="Find a page" onClose={onClose} className="palette-dialog">
                 <div className="palette-input-row">
-                    <Icon name="terminal" size={15} />
+                    <Icon name="search" size={15} />
                     <input
                         ref={inputRef}
                         value={query}
-                        placeholder="Jump to… (Esc to close)"
+                        aria-label="Search dashboard pages"
+                        placeholder="Search dashboard pages"
                         onChange={(e) => { setQuery(e.target.value); setSelected(0); }}
+                        onKeyDown={onKeyDown}
                         spellCheck="false"
                     />
                     <span className="palette-kbd">Ctrl K</span>
@@ -103,7 +101,6 @@ export default function CommandPalette({ open, onClose, navigate, sections }) {
                         </button>
                     ))}
                 </div>
-            </div>
-        </div>
+        </Dialog>
     );
 }

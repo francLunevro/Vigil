@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../api.js';
-import { useAsync, useServerSelection, num, signed } from '../lib.js';
+import { useAsync, useServerSelection, useSession, num, signed } from '../lib.js';
 import { Card, Grid, StatCard, Skeleton, Empty, Badge, Icon, Input } from '../components/ui.jsx';
 import { GrowthChart } from './Analytics.jsx';
 import ServerModTools from './ServerModTools.jsx';
@@ -181,7 +181,7 @@ function ChannelsTab({ serverId, reloadKey }) {
     );
 }
 
-export default function ServerDetail({ id, navigate }) {
+export default function ServerDetail({ id, navigate, initialTab }) {
     const { data, loading, error, reload } = useAsync(
         () => (id
             ? api.get('/api/server/' + id).catch((err) => { throw tagError(err, id); })
@@ -189,15 +189,11 @@ export default function ServerDetail({ id, navigate }) {
         [id]
     );
     const [, choose] = useServerSelection();
-    const [tab, setTab] = useState('overview');
+    const isOwner = useSession()?.scoped === false;
+    const tab = TABS.some((entry) => entry.id === initialTab) ? initialTab : 'overview';
     // Bumped by the header Refresh so the open tab re-reads its own endpoint
     // too — one control refreshes the view the user is actually looking at.
     const [reloadKey, setReloadKey] = useState(0);
-
-    // A different server opens on its Overview, the way vanilla's showSrv
-    // rebuilt the hub with Overview active. A refresh keeps the current tab:
-    // the id is unchanged.
-    useEffect(() => { setTab('overview'); }, [id]);
 
     // Answers to a save or a refresh can arrive after the view has moved to
     // another server. `reload` is bound to the id its closure was created with,
@@ -258,7 +254,7 @@ export default function ServerDetail({ id, navigate }) {
                 <Empty title="Could not load this server"
                     hint={errorFor.message || 'The bot may be starting up.'} />
                 <div className="row-actions mt">
-                    <button className="btn btn-ghost" onClick={refresh}>
+                    <button className="btn btn-ghost" onClick={() => refresh()}>
                         <Icon name="refresh" size={14} /> Retry
                     </button>
                 </div>
@@ -286,7 +282,7 @@ export default function ServerDetail({ id, navigate }) {
                     ? <img src={data.icon} alt="" className="srv-head-icon" />
                     : <span className="srv-head-icon srv-icon-fallback"><Icon name="server" size={22} /></span>}
                 <div className="srv-head-meta">
-                    <h2>{data.name}</h2>
+                    <h1>{data.name}</h1>
                     <p>
                         {num(data.memberCount)} members
                         {data.boostTier > 0 && <> · <Badge tone="warn"><Icon name="star" size={11} /> {TIERS[data.boostTier] || ''}</Badge></>}
@@ -300,30 +296,32 @@ export default function ServerDetail({ id, navigate }) {
             {/* Tab shell. Overview, Roles, Channels, Mod Tools and Settings
                 render in place, in the order vanilla's hub listed them; the
                 rest are entries into screens that already own that capability. */}
-            <div className="tabs" role="tablist">
+            <nav className="tabs" aria-label="Server sections">
                 {TABS.map((t) => (
-                    <button className={'tab' + (tab === t.id ? ' active' : '')} key={t.id} role="tab"
-                        aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+                    <button className={'tab' + (tab === t.id ? ' active' : '')} key={t.id}
+                        aria-current={tab === t.id ? 'true' : undefined} onClick={() => {
+                            if (tab !== t.id) navigate('server/' + id + (t.id === 'overview' ? '' : '/' + t.id));
+                        }}>
                         {t.label}
                     </button>
                 ))}
                 {LINK_TABS.map((t) => (
-                    <button className="tab tab-out" key={t.id} role="tab" aria-selected="false"
+                    <button className="tab tab-out" key={t.id}
                         title={'Open the ' + t.label + ' screen for this server'}
                         onClick={() => openLinked(t.id)}>
                         {t.label} <Icon name="chevron" size={12} />
                     </button>
                 ))}
-            </div>
+            </nav>
 
             {tab === 'roles' && <RolesTab serverId={id} reloadKey={reloadKey} />}
             {tab === 'channels' && <ChannelsTab serverId={id} reloadKey={reloadKey} />}
-            {tab === 'modtools' && <ServerModTools serverId={id} reloadKey={reloadKey} />}
+            {tab === 'modtools' && <ServerModTools serverId={id} serverName={data.name} reloadKey={reloadKey} isOwner={isOwner} />}
             {tab === 'settings' && <ServerSettings serverId={id} prefix={data.prefix}
                 embedColor={data.embedColor}
                 modDmEnabled={!data.modDm || data.modDm.enabled !== false}
                 appealInfo={(data.modDm && data.modDm.appealInfo) || ''}
-                onSaved={refresh} />}
+                onSaved={refresh} readOnly={!isOwner} />}
 
             {tab === 'overview' && (
                 <>
