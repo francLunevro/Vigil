@@ -1,0 +1,10 @@
+name: Bug report
+description: Report a reproducible bug (no security issues or secrets here)
+body:
+  - type: textarea
+    id: what
+    attributes: {label: What happened?}
+    validations: {required: true}
+  - type: textarea
+    id: repro
+    attributes: {label: Steps to reproduce}

@@ -43,7 +43,6 @@ The dashboard. This is what you get after you log in — live connection, uptime
 
 A log entry in Discord. Real one, not a mockup:
 
-<p align="center"><img src="docs/screenshots/log-embed.png" alt="A Vigil log embed in Discord showing a voice channel creation event with actor, channel name, type, and ID" width="420"></p>
 
 And what it costs me. This is my actual Railway page, four days into a billing cycle:
 

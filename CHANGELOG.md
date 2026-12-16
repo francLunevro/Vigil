@@ -6,6 +6,11 @@ Notable changes per release. Format follows
 
 ## [Unreleased]
 
+### Security
+- Public-release hardening: scrypt dashboard auth, fail-closed staff capabilities, guild-scoped tenant isolation, webhook SSRF guard, role-assignment authorization, permission revalidation on buttons/modals, ReDoS guard, owner-only commands, security headers/CSRF guard, dependency upgrades (npm audit: 0).
+### Privacy
+- Private-channel log authorization, anonymous poll pseudonymization, guild-scoped API tokens (migration 0046), message-log retention, guild-leave purge, user erasure endpoint. See PRIVACY.md.
+
 ### Fixed
 
 - **`/ban` confirmation was broken whenever "delete messages" was chosen.**
