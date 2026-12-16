@@ -522,13 +522,13 @@ function register(app, ctx) {
 
     app.get('/', (req, res) => {
         if (!req.authenticated) return res.redirect('/login');
-        res.sendFile(reactAtRoot ? reactEntry : path.join(frontendDir, 'index.html'));
+        res.sendFile('index.html', { root: reactAtRoot ? reactDir : frontendDir });
     });
     app.get('/login', (req, res) => {
         if (req.authenticated) return res.redirect('/');
         // React routes this one itself (web/src/Login.jsx, picked by the path
         // in main.jsx); the vanilla login.html is the fallback.
-        res.sendFile(reactAtRoot ? reactEntry : path.join(frontendDir, 'login.html'));
+        res.sendFile(reactAtRoot ? 'index.html' : 'login.html', { root: reactAtRoot ? reactDir : frontendDir });
     });
     app.use('/static', require('express').static(frontendDir));
 
@@ -559,7 +559,7 @@ function register(app, ctx) {
             if (path.extname(req.path)) return next(); // real assets, files, favicon
             if (!req.accepts('html')) return next(); // JSON/XHR callers
             if (!req.authenticated) return res.redirect('/login');
-            res.sendFile(reactEntry);
+            res.sendFile('index.html', { root: reactDir });
         });
     }
 
