@@ -60,8 +60,8 @@ function buildConfigEmbed(cfg, type, _guild) {
 
     return new EmbedBuilder()
         .setColor(displayColorToInt(cfg.embedColor, 0x5865F2))
-        .setTitle('\\uD83D\\uDC4B ' + typeLabel + ' Settings')
-        .setDescription(lines.join('\\n'))
+        .setTitle('👋 ' + typeLabel + ' Settings')
+        .setDescription(lines.join('\n'))
         .setFooter({ text: 'Placeholders: {user} {username} {server} {membercount} {userid} {age} {created}' })
         .setTimestamp();
 }
@@ -83,7 +83,7 @@ async function handleGreeting(interaction, type) {
         const cfg = type === 'welcome' ? getWelcomeConfig(guild.id) : getGoodbyeConfig(guild.id);
         const embed = new EmbedBuilder()
             .setColor(channel ? 'Green' : 'Red')
-            .setTitle('\\uD83D\\uDCE6 ' + typeLabel + ' Channel ' + (channel ? 'Set' : 'Cleared'))
+            .setTitle('📦 ' + typeLabel + ' Channel ' + (channel ? 'Set' : 'Cleared'))
             .setDescription(channel
                 ? typeLabel + ' messages will be sent to ' + channel
                 : typeLabel + ' channel has been cleared. ' + (cfg.enabled ? 'Messages are still enabled but won\'t send without a channel.' : ''))
@@ -98,7 +98,7 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor(enabled ? 'Green' : 'Red')
-            .setTitle('\\uD83D\\uDD04 ' + typeLabel + ' ' + (enabled ? 'Enabled' : 'Disabled'))
+            .setTitle('🔄 ' + typeLabel + ' ' + (enabled ? 'Enabled' : 'Disabled'))
             .setDescription(typeLabel + ' messages are now ' + (enabled ? '✅ **enabled**' : '❌ **disabled**'))
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();
@@ -111,11 +111,11 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor(text ? 'Green' : 'Red')
-            .setTitle('\\uD83D\\uDCAC ' + typeLabel + ' Message ' + (text ? 'Set' : 'Cleared'))
+            .setTitle('💬 ' + typeLabel + ' Message ' + (text ? 'Set' : 'Cleared'))
             .setDescription(text
-                ? 'Plain text message set.\\n```' + text.slice(0, 500) + '```'
+                ? 'Plain text message set.\n```' + text.slice(0, 500) + '```'
                 : 'Plain text message cleared.')
-            .addFields({ name: '\\uD83D\\uDCA1 Placeholders', value: '`{user}` `{username}` `{server}` `{membercount}` `{userid}` `{age}` `{created}`' })
+            .addFields({ name: '💡 Placeholders', value: '`{user}` `{username}` `{server}` `{membercount}` `{userid}` `{age}` `{created}`' })
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();
         await interaction.reply({ embeds: [embed], ephemeral: true });
@@ -127,7 +127,7 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor('Green')
-            .setTitle('\\uD83D\\uDCDD ' + typeLabel + ' Embed Title ' + (text ? 'Updated' : 'Cleared'))
+            .setTitle('📝 ' + typeLabel + ' Embed Title ' + (text ? 'Updated' : 'Cleared'))
             .setDescription(text ? 'Title set to: **' + text.slice(0, 256) + '**' : 'Embed title cleared.')
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();
@@ -140,7 +140,7 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor('Green')
-            .setTitle('\\uD83D\\uDCDD ' + typeLabel + ' Embed Description ' + (text ? 'Updated' : 'Cleared'))
+            .setTitle('📝 ' + typeLabel + ' Embed Description ' + (text ? 'Updated' : 'Cleared'))
             .setDescription(text ? 'Description set.```' + text.slice(0, 1000) + '```' : 'Embed description cleared.')
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();
@@ -148,7 +148,7 @@ async function handleGreeting(interaction, type) {
     } else if (sub === 'color') {
         const hex = interaction.options.getString('hex');
         if (hex && displayColorToInt(hex) === null) {
-            return interaction.reply({ content: '\\u26A0\\uFE0F Invalid hex color! Use format like `#5865F2` or `FF5733`.', ephemeral: true });
+            return interaction.reply({ content: '⚠️ Invalid hex color! Use format like `#5865F2` or `FF5733`.', ephemeral: true });
         }
         updateWelcomeConfig(guild.id, type, (cfg) => {
             cfg.embedColor = hex || null;
@@ -156,7 +156,7 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor(displayColorToInt(hex, 0x5865F2))
-            .setTitle('\\uD83C\\uDFA8 ' + typeLabel + ' Embed Color ' + (hex ? 'Updated' : 'Reset'))
+            .setTitle('🎨 ' + typeLabel + ' Embed Color ' + (hex ? 'Updated' : 'Reset'))
             .setDescription(hex ? 'Color set to `' + hex + '`' : 'Color reset to default.')
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();
@@ -171,11 +171,12 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor('Green')
-            .setTitle('\\uD83D\\uDCDD ' + typeLabel + ' Embed Footer ' + (text ? 'Updated' : 'Cleared'))
-            .setDescription(text ? 'Footer set to: **' + text.slice(0, 200) + '**' + (icon ? '\\nWith icon: ' + icon : '') : 'Embed footer cleared.')
+            .setTitle('📝 ' + typeLabel + ' Embed Footer ' + (text ? 'Updated' : 'Cleared'))
+            .setDescription(text ? 'Footer set to: **' + text.slice(0, 200) + '**' + (icon ? '\nWith icon: ' + icon : '') : 'Embed footer cleared.')
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();
-        await interaction.reply({ embeds: [embed], ephemeral: true });        } else if (sub === 'thumbnail') {
+        await interaction.reply({ embeds: [embed], ephemeral: true });
+    } else if (sub === 'thumbnail') {
         const url = interaction.options.getString('url');
         updateWelcomeConfig(guild.id, type, (cfg) => {
             cfg.embedThumbnail = (url && url.toLowerCase() !== 'clear' && url.toLowerCase() !== 'none') ? url : null;
@@ -183,7 +184,7 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor('Green')
-            .setTitle('\\uD83D\\uDDBC\\uFE0F ' + typeLabel + ' Thumbnail ' + (url ? 'Set' : 'Cleared'))
+            .setTitle('🖼️ ' + typeLabel + ' Thumbnail ' + (url ? 'Set' : 'Cleared'))
             .setDescription(url ? 'Thumbnail URL set.' : 'Thumbnail cleared.')
             .setThumbnail(url || null)
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
@@ -197,7 +198,7 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor('Green')
-            .setTitle('\\uD83D\\uDDBC\\uFE0F ' + typeLabel + ' Image ' + (url ? 'Set' : 'Cleared'))
+            .setTitle('🖼️ ' + typeLabel + ' Image ' + (url ? 'Set' : 'Cleared'))
             .setDescription(url ? 'Image URL set.' : 'Image cleared.')
             .setImage(url || null)
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
@@ -213,8 +214,8 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor('Green')
-            .setTitle('\\uD83D\\uDC64 ' + typeLabel + ' Embed Author ' + (name ? 'Updated' : 'Cleared'))
-            .setDescription(name ? 'Author set to: **' + name.slice(0, 100) + '**' + (icon ? '\\nWith icon: ' + icon : '') : 'Embed author cleared.')
+            .setTitle('👤 ' + typeLabel + ' Embed Author ' + (name ? 'Updated' : 'Cleared'))
+            .setDescription(name ? 'Author set to: **' + name.slice(0, 100) + '**' + (icon ? '\nWith icon: ' + icon : '') : 'Embed author cleared.')
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();
         await interaction.reply({ embeds: [embed], ephemeral: true });
@@ -225,15 +226,15 @@ async function handleGreeting(interaction, type) {
     } else if (sub === 'test') {
         const cfg = type === 'welcome' ? getWelcomeConfig(guild.id) : getGoodbyeConfig(guild.id);
         if (!cfg.channelId) {
-            return interaction.reply({ content: '\\u26A0\\uFE0F No ' + typeLabel.toLowerCase() + ' channel is set! Use `/' + type + ' channel #channel` first.', ephemeral: true });
+            return interaction.reply({ content: '⚠️ No ' + typeLabel.toLowerCase() + ' channel is set! Use `/' + type + ' channel #channel` first.', ephemeral: true });
         }
         if (!cfg.enabled) {
-            return interaction.reply({ content: '\\u26A0\\uFE0F ' + typeLabel + ' messages are disabled! Use `/' + type + ' toggle true` to enable.', ephemeral: true });
+            return interaction.reply({ content: '⚠️ ' + typeLabel + ' messages are disabled! Use `/' + type + ' toggle true` to enable.', ephemeral: true });
         }
 
         const channel = guild.channels.cache.get(cfg.channelId);
         if (!channel) {
-            return interaction.reply({ content: '\\u26A0\\uFE0F The ' + typeLabel.toLowerCase() + ' channel no longer exists. Set a new one with `/' + type + ' channel #channel`.', ephemeral: true });
+            return interaction.reply({ content: '⚠️ The ' + typeLabel.toLowerCase() + ' channel no longer exists. Set a new one with `/' + type + ' channel #channel`.', ephemeral: true });
         }
 
         // Use the bot itself as a proxy member for testing
@@ -244,9 +245,9 @@ async function handleGreeting(interaction, type) {
             const embed = buildGreetingEmbed(cfg, testMember, type);
 
             await channel.send({ content: messageContent || undefined, embeds: [embed] });
-            await interaction.reply({ content: '\\u2705 Test ' + typeLabel.toLowerCase() + ' message sent to ' + channel, ephemeral: true });
+            await interaction.reply({ content: '✅ Test ' + typeLabel.toLowerCase() + ' message sent to ' + channel, ephemeral: true });
         } catch (err) {
-            await interaction.reply({ content: '\\u26A0\\uFE0F Failed to send test message: ' + err.message, ephemeral: true });
+            await interaction.reply({ content: '⚠️ Failed to send test message: ' + err.message, ephemeral: true });
         }
     } else if (sub === 'reset') {
         updateWelcomeConfig(guild.id, type, (cfg) => {
@@ -259,7 +260,7 @@ async function handleGreeting(interaction, type) {
         });
         const embed = new EmbedBuilder()
             .setColor(0x5865F2)
-            .setTitle('\\uD83D\\uDD04 ' + typeLabel + ' Reset to Defaults')
+            .setTitle('🔄 ' + typeLabel + ' Reset to Defaults')
             .setDescription(typeLabel + ' settings have been reset to their defaults.')
             .setFooter({ text: 'Changed by ' + interaction.user.tag })
             .setTimestamp();

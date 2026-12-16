@@ -16,7 +16,7 @@ function setInviteClient(c) {
 // ──────────────────── Cache Management ────────────────────
 
 async function cacheGuildInvites(guild) {
-    if (!guild || !guild.invitesFetch) return;
+    if (!guild || !guild.invites || typeof guild.invites.fetch !== 'function') return;
     try {
         const invites = await guild.invites.fetch();
         const cache = new Map();
@@ -50,7 +50,7 @@ async function cacheAllInvites() {
 // ──────────────────── Join Detection ────────────────────
 
 async function detectUsedInvite(member) {
-    if (!member.guild || !member.guild.invitesFetch) return null;
+    if (!member.guild || !member.guild.invites || typeof member.guild.invites.fetch !== 'function') return null;
     const guildId = member.guild.id;
     const oldCache = inviteCache.get(guildId);
     if (!oldCache) return null;

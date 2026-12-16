@@ -258,7 +258,7 @@ function getTicketSlaStats(guildId, options = {}) {
     try {
         const db = getDb();
         const since = now - days * 24 * 60 * 60 * 1000;
-        const rows = db.prepare('SELECT * FROM tickets WHERE guild_id = ? AND created_at >= ?')
+        const rows = db.prepare('SELECT created_at, first_response_at FROM tickets WHERE guild_id = ? AND created_at >= ?')
             .all(guildId, since);
 
         const responseTimes = [];
@@ -342,14 +342,19 @@ function noteTicketMessage(message) {
 
         const db = getDb();
         const ticket = db.prepare(
-            'SELECT * FROM tickets WHERE channel_id = ? AND guild_id = ? ORDER BY created_at DESC LIMIT 1'
+            'SELECT id, status, creator_id, first_response_at FROM tickets WHERE channel_id = ? AND guild_id = ? ORDER BY created_at DESC LIMIT 1'
         ).get(channelId, message.guild.id);
         if (!ticket) return null;
         if (ticket.status !== 'open' && ticket.status !== 'claimed') return null;
+
+        // Keep last_activity_at fresh on every human message in an active ticket
+        // so the inactivity auto-closer never closes an active conversation.
+        const at = Number(message.createdTimestamp) || Date.now();
+        db.prepare('UPDATE tickets SET last_activity_at = ? WHERE id = ?').run(at, ticket.id);
+
         if (author.id && author.id === ticket.creator_id) return null;
         if (ticket.first_response_at) return { ticketId: ticket.id, stamped: false, reason: 'already-stamped' };
 
-        const at = Number(message.createdTimestamp) || Date.now();
         const result = db.prepare(
             'UPDATE tickets SET first_response_at = ?, first_response_by = ? WHERE id = ? AND first_response_at IS NULL'
         ).run(at, author.id || null, ticket.id);
@@ -407,6 +412,8 @@ async function alertUnansweredTicket(guild, ticket, config, now, sendFn) {
     return !!(await send(guild, '⏰ Ticket unanswered — SLA breach', ALERT_COLOR, fields, channelId));
 }
 
+let sweepingSla = false;
+
 // One pass over every guild. Restart-safe by construction: the set of tickets
 // to alert is a query, and `sla_alerted_at` is what stops a second pass from
 // repeating it.
@@ -416,52 +423,57 @@ async function alertUnansweredTicket(guild, ticket, config, now, sendFn) {
 // tests exercise). A call without a client is an honest no-op.
 async function sweepTicketSla(discordClient, options = {}) {
     const active = discordClient;
-    if (!active || !active.guilds || !active.guilds.cache) return { guilds: 0, due: 0, alerted: 0, failed: 0 };
+    if (!active || !active.guilds || !active.guilds.cache || sweepingSla) return { guilds: 0, due: 0, alerted: 0, failed: 0 };
 
-    const now = Number(options.now) || Date.now();
-    const sendFn = options.sendFn || null;
-    let guilds = 0;
-    let due = 0;
-    let alerted = 0;
-    let failed = 0;
+    sweepingSla = true;
+    try {
+        const now = Number(options.now) || Date.now();
+        const sendFn = options.sendFn || null;
+        let guilds = 0;
+        let due = 0;
+        let alerted = 0;
+        let failed = 0;
 
-    for (const guild of active.guilds.cache.values()) {
-        guilds++;
-        try {
-            const config = getTicketSlaConfig(guild.id);
-            if (!config.enabled) continue;
-            const alertAfterMs = minutesToMs(config.alertAfterMinutes);
-            if (alertAfterMs === null) continue;
+        for (const guild of active.guilds.cache.values()) {
+            guilds++;
+            try {
+                const config = getTicketSlaConfig(guild.id);
+                if (!config.enabled) continue;
+                const alertAfterMs = minutesToMs(config.alertAfterMinutes);
+                if (alertAfterMs === null) continue;
 
-            const db = getDb();
-            const rows = db.prepare(
-                "SELECT * FROM tickets WHERE guild_id = ? AND status IN ('open','claimed') " +
-                'AND first_response_at IS NULL AND sla_alerted_at IS NULL AND created_at <= ? ' +
-                'ORDER BY created_at ASC LIMIT ?'
-            ).all(guild.id, now - alertAfterMs, SWEEP_BATCH);
+                const db = getDb();
+                const rows = db.prepare(
+                    "SELECT id, guild_id, ticket_number, channel_id, creator_id, creator_tag, claimer_id, status, created_at, first_response_at, sla_alerted_at FROM tickets WHERE guild_id = ? AND status IN ('open','claimed') " +
+                    'AND first_response_at IS NULL AND sla_alerted_at IS NULL AND created_at <= ? ' +
+                    'ORDER BY created_at ASC LIMIT ?'
+                ).all(guild.id, now - alertAfterMs, SWEEP_BATCH);
 
-            for (const ticket of rows) {
-                due++;
-                const sent = await alertUnansweredTicket(guild, ticket, config, now, sendFn);
-                if (!sent) {
-                    failed++;
-                    continue;
+                for (const ticket of rows) {
+                    due++;
+                    const sent = await alertUnansweredTicket(guild, ticket, config, now, sendFn);
+                    if (!sent) {
+                        failed++;
+                        continue;
+                    }
+                    db.prepare('UPDATE tickets SET sla_alerted_at = ? WHERE id = ? AND sla_alerted_at IS NULL')
+                        .run(now, ticket.id);
+                    alerted++;
                 }
-                db.prepare('UPDATE tickets SET sla_alerted_at = ? WHERE id = ? AND sla_alerted_at IS NULL')
-                    .run(now, ticket.id);
-                alerted++;
+            } catch (err) {
+                logError(err, 'ticketSla', 'sweep:' + (guild && guild.id));
             }
-        } catch (err) {
-            logError(err, 'ticketSla', 'sweep:' + (guild && guild.id));
         }
-    }
 
-    if (failed) {
-        // One line per sweep rather than one per ticket: a deleted alert
-        // channel is a setup problem, not a per-ticket incident.
-        logWarn('some ticket SLA alerts could not be posted', 'ticketSla', 'count=' + failed);
+        if (failed) {
+            // One line per sweep rather than one per ticket: a deleted alert
+            // channel is a setup problem, not a per-ticket incident.
+            logWarn('some ticket SLA alerts could not be posted', 'ticketSla', 'count=' + failed);
+        }
+        return { guilds, due, alerted, failed };
+    } finally {
+        sweepingSla = false;
     }
-    return { guilds, due, alerted, failed };
 }
 
 // Boot sweep first (the bot may have been offline past a threshold), then the

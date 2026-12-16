@@ -98,6 +98,8 @@ export default function Customize({ onConfigSaved }) {
                 borderStrength: c.borderStrength || 'normal',
                 themePreset: c.themePreset || 'discord',
                 fontFamily: c.fontFamily || 'system',
+                darkMode: c.darkMode !== false,
+                showDockLabels: c.showDockLabels !== false,
                 botAvatarUrl: c.botAvatarUrl || null,
                 logoUrl: c.logoUrl || null,
                 faviconUrl: c.faviconUrl || null,
@@ -121,6 +123,10 @@ export default function Customize({ onConfigSaved }) {
         fd.append('background', file);
         try {
             const res = await fetch('/api/upload', { method: 'POST', body: fd, credentials: 'same-origin' });
+            if (res.status === 401) {
+                if (!window.location.pathname.startsWith('/login')) window.location.href = '/login';
+                return;
+            }
             const d = await res.json();
             if (d.success) {
                 preview({ [target]: d.url });

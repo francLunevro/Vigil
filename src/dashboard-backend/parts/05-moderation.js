@@ -532,7 +532,7 @@ function register(app, ctx) {
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
         const db = getDb();
-        const limit = Math.min(parseInt(req.query.limit) || 50, 200);
+        const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 50, 200));
         const action = req.query.action || null;
         const search = req.query.q || null;
         let rows;
@@ -567,7 +567,7 @@ function register(app, ctx) {
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
         const db = getDb();
-        const limit = Math.min(parseInt(req.query.limit) || 1000, 5000);
+        const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 1000, 5000));
         const search = req.query.q || null;
         const action = req.query.action || null;
         const channel = req.query.channel || null;
@@ -611,18 +611,29 @@ function register(app, ctx) {
     app.post('/api/server/:id/raidmode', requireAuth, async (req, res) => {
         const client = getClient();
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
+        if (!checkOwner(req)) return res.status(403).json({ error: 'Only the bot owner can toggle raid mode' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
         try {
             const raid = require('../../raidMode');
-            const { enabled, durationMinutes, noticeChannel } = req.body;
+            const { enabled, durationMinutes, noticeChannel } = req.body || {};
             if (enabled === undefined) return res.status(400).json({ error: 'Missing enabled flag' });
+            let boundedDuration = durationMinutes;
+            if (boundedDuration !== undefined && boundedDuration !== null && boundedDuration !== '') {
+                const parsedDur = Number(boundedDuration);
+                if (!Number.isFinite(parsedDur) || parsedDur < 1 || parsedDur > 40320) {
+                    return res.status(400).json({ error: 'durationMinutes must be between 1 and 40320' });
+                }
+                boundedDuration = Math.floor(parsedDur);
+            }
             const cfg = enabled
-                ? await raid.enableRaidMode(guild, { durationMinutes, noticeChannel })
+                ? await raid.enableRaidMode(guild, { durationMinutes: boundedDuration, noticeChannel })
                 : await raid.disableRaidMode(guild);
+            recordAuditTrail({ type: 'mod', userId: getSessionUser(req), guildId: guild.id, action: enabled ? 'raidmode.enable' : 'raidmode.disable', details: { durationMinutes: boundedDuration || null } });
             res.json({ success: true, raidMode: cfg });
         } catch (err) {
-            res.status(500).json({ error: err.message });
+            logError(err, 'dashboard', 'raidmode');
+            res.status(500).json({ error: 'Failed to update raid mode' });
         }
     });
 
@@ -666,7 +677,7 @@ function register(app, ctx) {
         if (!guild) return res.status(404).json({ error: 'Server not found' });
 
         const db = getDb();
-        const limit = Math.min(parseInt(req.query.limit) || 50, 100);
+        const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 50, 100));
         const type = req.query.type || 'all';
 
         const entries = [];
@@ -805,10 +816,12 @@ function register(app, ctx) {
     });
 }
 
-// RFC 4180-style CSV escaping: wrap a field in quotes if it contains a comma,
-// quote, or newline, and double any embedded quotes.
+// RFC 4180-style CSV escaping with formula-injection neutralization:
+// prefix cells beginning with spreadsheet formula triggers (=, +, -, @, tab, CR)
+// with a leading single quote before quoting, so Excel/Sheets never execute them.
 function csvEscape(value) {
-    const s = value === null || value === undefined ? '' : String(value);
+    let s = value === null || value === undefined ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 

@@ -133,8 +133,33 @@ function register(app, ctx) {
         res.status(report.httpStatus).json(report.body);
     });
 
-    // ── Prometheus Metrics (no auth — for scraping) ──
+    // ── Prometheus Metrics (supports optional METRICS_TOKEN; caches DB counts 30s) ──
+    let metricsDbCache = { ts: 0, cmdTotal: 0, cmdUnique: 0 };
+    const metricsRateHits = new Map();
     app.get('/metrics', (req, res) => {
+        const requiredToken = process.env.METRICS_TOKEN && process.env.METRICS_TOKEN.trim();
+        if (requiredToken) {
+            const crypto = require('crypto');
+            const auth = String(req.headers.authorization || '');
+            const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+            const supplied = match ? match[1].trim() : '';
+            const a = Buffer.from(supplied);
+            const b = Buffer.from(requiredToken);
+            if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+                res.setHeader('WWW-Authenticate', 'Bearer realm="Vigil Metrics"');
+                return res.status(401).type('text/plain').send('Unauthorized');
+            }
+        }
+        const now = Date.now();
+        const ip = req.ip || 'unknown';
+        const recent = (metricsRateHits.get(ip) || []).filter((t) => now - t < 60_000);
+        if (recent.length >= 60) {
+            return res.status(429).type('text/plain').send('Too many metrics requests');
+        }
+        recent.push(now);
+        if (metricsRateHits.size > 500) metricsRateHits.clear();
+        metricsRateHits.set(ip, recent);
+
         const client = getClient();
         const mem = process.memoryUsage();
         const cpu = process.cpuUsage();
@@ -142,15 +167,16 @@ function register(app, ctx) {
         const userCount = client?.guilds?.cache?.reduce((a, g) => a + g.memberCount, 0) || 0;
         const uptime = process.uptime();
 
-        // Command usage from DB
-        let cmdTotal = 0, cmdUnique = 0;
-        try {
-            const db = getDb();
-            const total = db.prepare('SELECT COUNT(*) as total FROM command_usage').get();
-            const unique = db.prepare('SELECT COUNT(DISTINCT user_id) as users FROM command_usage').get();
-            cmdTotal = total?.total || 0;
-            cmdUnique = unique?.users || 0;
-        } catch {}
+        // Command usage from DB (cached 30s to prevent scrape-induced DB load)
+        if (now - metricsDbCache.ts > 30_000) {
+            try {
+                const db = getDb();
+                const total = db.prepare('SELECT COUNT(*) as total FROM command_usage').get();
+                const unique = db.prepare('SELECT COUNT(DISTINCT user_id) as users FROM command_usage').get();
+                metricsDbCache = { ts: now, cmdTotal: total?.total || 0, cmdUnique: unique?.users || 0 };
+            } catch {}
+        }
+        const { cmdTotal, cmdUnique } = metricsDbCache;
 
         const metrics = [
             '# HELP bot_uptime_seconds Bot uptime in seconds',
@@ -396,8 +422,8 @@ function register(app, ctx) {
 
     // ── Dashboard Audit Trail (owner-only) ──
     app.get('/api/audit-trail', requireAuth, requireOwner, (req, res) => {
-        const limit = Math.min(parseInt(req.query.limit) || 100, 500);
-        const offset = parseInt(req.query.offset) || 0;
+        const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 100, 500));
+        const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
         const type = req.query.type || null;
         try {
             const db = getDb();

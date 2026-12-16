@@ -46,6 +46,15 @@ const CATEGORIES = [
         ],
     },
     {
+        name: 'Community',
+        emoji: '📣',
+        public: true,
+        commands: [
+            { name: 'report', desc: 'Report a member to server staff' },
+            { name: 'tempvc', desc: 'Manage your temporary voice channel (or configure triggers)' },
+        ],
+    },
+    {
         name: 'Giveaways',
         emoji: '🎉',
         public: false,
@@ -72,6 +81,7 @@ const CATEGORIES = [
             { name: 'track', desc: 'Manage tracked channels' },
             { name: 'poll', desc: 'Create a poll with up to 4 options' },
             { name: 'announce', desc: 'Send an announcement' },
+            { name: 'schedule', desc: 'Schedule one-off or recurring announcements/posts' },
         ],
     },
     {
@@ -89,6 +99,8 @@ const CATEGORIES = [
             { name: 'warn', desc: 'Warn a member (with interactive form)' },
             { name: 'warnings', desc: 'View warnings for a member' },
             { name: 'clearwarnings', desc: 'Clear all warnings for a member' },
+            { name: 'thresholds', desc: 'Configure automatic escalation thresholds for warnings' },
+            { name: 'raidmode', desc: 'Enable or disable anti-raid lockdown mode' },
             { name: 'lock', desc: 'Lock a channel' },
             { name: 'unlock', desc: 'Unlock a channel' },
             { name: 'history', desc: 'View moderation history for a user' },
@@ -103,11 +115,21 @@ const CATEGORIES = [
         public: false,
         commands: [
             { name: 'log', desc: 'Configure logging channels & categories' },
+            { name: 'serverstats', desc: 'Configure live server statistics voice channels' },
+            { name: 'vc', desc: 'Configure persistent 24/7 voice channel presence' },
             { name: 'embedconfig', desc: 'Configure embed appearance' },
             { name: 'presence', desc: "Set the bot's activity status" },
             { name: 'botavatar', desc: "Change the bot's avatar" },
             { name: 'botname', desc: "Change the bot's username" },
             { name: 'prefix', desc: 'View or change the command prefix' },
+        ],
+    },
+    {
+        name: 'Tickets',
+        emoji: '🎫',
+        public: false,
+        commands: [
+            { name: 'ticket', desc: 'Manage support ticket panels, claims, and actions' },
         ],
     },
     {

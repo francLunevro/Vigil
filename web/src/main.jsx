@@ -27,6 +27,30 @@ function GlobalLiveToasts() {
     return null;
 }
 
+class RootErrorBoundary extends React.Component {
+    constructor(props) {
+        super(props);
+        this.state = { hasError: false, message: '' };
+    }
+
+    static getDerivedStateFromError(error) {
+        return { hasError: true, message: (error && error.message) || 'Unexpected rendering error' };
+    }
+
+    render() {
+        if (this.state.hasError) {
+            return (
+                <div style={{ padding: 32, maxWidth: 520, margin: '64px auto', textAlign: 'center', fontFamily: 'system-ui, sans-serif' }}>
+                    <h2>Something went wrong</h2>
+                    <p style={{ opacity: 0.8 }}>{this.state.message}</p>
+                    <button type="button" onClick={() => window.location.reload()}>Reload Dashboard</button>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
+
 // The login page renders without the app shell: before a session exists the
 // shell has nothing to show, so /login gets its own minimal React tree (and
 // no SSE connection — /api/events would just 401). The server only serves
@@ -34,11 +58,13 @@ function GlobalLiveToasts() {
 const path = window.location.pathname.replace(/\/+$/, '') || '/';
 createRoot(document.getElementById('root')).render(
     <React.StrictMode>
-        <ToastProvider>
-            {path === '/login' ? <Login /> : <LiveProvider>
-                <GlobalLiveToasts />
-                <App />
-            </LiveProvider>}
-        </ToastProvider>
+        <RootErrorBoundary>
+            <ToastProvider>
+                {path === '/login' ? <Login /> : <LiveProvider>
+                    <GlobalLiveToasts />
+                    <App />
+                </LiveProvider>}
+            </ToastProvider>
+        </RootErrorBoundary>
     </React.StrictMode>
 );

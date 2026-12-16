@@ -9,6 +9,7 @@ const {
     sendTicketPanel,
 } = require('../../tickets');
 const { getClient } = require('../core');
+const { logError } = require('../../logError');
 const {
     getTicketSlaConfig, setTicketSlaConfig, validateTicketSlaPatch,
     getTicketSlaStats, getOpenTicketWaits, slaStateFor,
@@ -138,23 +139,20 @@ function register(app, ctx) {
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
         try {
-            const { enabled, closeOnLeave, logChannelId, sla } = req.body;
+            const { enabled, closeOnLeave, logChannelId, sla } = req.body || {};
+            // Validate SLA thresholds BEFORE persisting ticket config so an
+            // invalid SLA payload never causes a partial write.
+            if (sla !== undefined) {
+                const checked = validateTicketSlaPatch(sla);
+                if (checked.error) return res.status(400).json({ error: checked.error });
+            }
             const updates = {};
             if (enabled !== undefined) updates.enabled = enabled;
             if (closeOnLeave !== undefined) updates.close_on_leave = closeOnLeave;
             if (logChannelId !== undefined) updates.log_channel_id = logChannelId;
             const result = updateTicketConfig(guild.id, updates);
 
-            // Ticket SLA thresholds. Validated by src/ticketSla.js rather than
-            // here, so the route and every other caller agree on what a valid
-            // threshold is — and an out-of-range value is refused instead of
-            // quietly clamped.
-            let slaConfig = null;
-            if (sla !== undefined) {
-                const checked = validateTicketSlaPatch(sla);
-                if (checked.error) return res.status(400).json({ error: checked.error });
-                slaConfig = setTicketSlaConfig(guild.id, sla);
-            }
+            const slaConfig = sla !== undefined ? setTicketSlaConfig(guild.id, sla) : null;
 
             res.json({
                 success: true,
@@ -162,7 +160,8 @@ function register(app, ctx) {
                 sla: slaConfig || getTicketSlaConfig(guild.id),
             });
         } catch (err) {
-            res.status(500).json({ error: err.message });
+            logError(err, 'dashboard', 'tickets_config');
+            res.status(500).json({ error: 'Failed to update ticket configuration' });
         }
     });
 

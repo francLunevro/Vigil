@@ -1128,7 +1128,7 @@ function startInactivityCheck(clientInstance) {
             }
             // Get all open/claimed tickets with their panel type info
             const tickets = db.prepare(`
-                SELECT t.*, tp.inactivity_timeout
+                SELECT t.*, tp.inactivity_timeout, tp.inactivity_grace
                 FROM tickets t
                 LEFT JOIN ticket_panel_types tp ON t.panel_type_id = tp.id
                 WHERE t.status IN ('open', 'claimed') AND tp.inactivity_timeout IS NOT NULL AND tp.inactivity_timeout > 0
@@ -1187,7 +1187,8 @@ function startInactivityCheck(clientInstance) {
                         const closer = clientInstance.user;
                         await closeTicketById(guild, channel, closer, 'Auto-closed due to inactivity', ticket);
                     } catch (err) {
-                        require('./logError')(err, 'tickets', 'inactivityAutoClose');
+                        const { logError } = require('./logError');
+                        logError(err, 'tickets', 'inactivityAutoClose');
                     }
                 }
             }

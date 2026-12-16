@@ -24,7 +24,9 @@ async function request(method, path, body) {
     // The session expired or was revoked. Authentication is still owned by the
     // existing /login page, so hand the browser back to it.
     if (res.status === 401 && path !== '/api/login') {
-        window.location.href = '/login';
+        if (!window.location.pathname.startsWith('/login')) {
+            window.location.href = '/login';
+        }
         throw new ApiError('Not authenticated', 401);
     }
 

@@ -227,6 +227,14 @@ const httpServer = app.listen(PORT, () => {
 
 const { closeDb, getDb, backupDatabase, startDataRetentionSweeper, stopDataRetentionSweeper } = require('./src/db');
 
+const { stopPollCheck } = require('./src/interactions/polls');
+let backupBootTimer = null;
+let backupIntervalTimer = null;
+function stopScheduledBackups() {
+    if (backupBootTimer) { clearTimeout(backupBootTimer); backupBootTimer = null; }
+    if (backupIntervalTimer) { clearInterval(backupIntervalTimer); backupIntervalTimer = null; }
+}
+
 const { createShutdown } = require('./src/shutdown');
 const shutdown = createShutdown({
     server: httpServer,
@@ -237,6 +245,7 @@ const shutdown = createShutdown({
         stopInactivityCheck,
         stopTicketSlaSweeper,
         stopGiveawayCheck,
+        stopPollCheck,
         stopServerStats,
         stopVoicePresence,
         stopTempVoice,
@@ -245,6 +254,7 @@ const shutdown = createShutdown({
         stopReminderChecker,
         stopScheduledPoster,
         stopDataRetentionSweeper,
+        stopScheduledBackups,
     ],
     log: console.log,
 });
@@ -283,8 +293,10 @@ async function runScheduledBackup() {
         logError(err, 'backup');
     }
 }
-setTimeout(runScheduledBackup, 10 * 1000);
-setInterval(runScheduledBackup, 24 * 60 * 60 * 1000);
+backupBootTimer = setTimeout(runScheduledBackup, 10 * 1000);
+backupBootTimer.unref?.();
+backupIntervalTimer = setInterval(runScheduledBackup, 24 * 60 * 60 * 1000);
+backupIntervalTimer.unref?.();
 
 // ──────────────────── Error Alert Notifier ────────────────────
 // If an alert channel is configured from the dashboard, surface critical

@@ -99,7 +99,7 @@ function PreviewModal({ serverId, panel, channels, servers, onClose, onSent }) {
                         {server && <div className="preview-author">{server.name}</div>}
                         <div className="preview-title">🎫 {panel.name || 'Support Tickets'}</div>
                         <div className="preview-desc">{desc}</div>
-                        {panel.image_url && <img className="preview-img" src={panel.image_url} alt="" />}
+                        {panel.image_url && /^https:\/\//.test(panel.image_url) && <img className="preview-img" src={panel.image_url} alt="" />}
                         <div className="preview-footer">{timeStr}</div>
                     </div>
                     <div className="preview-comps">

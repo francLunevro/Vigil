@@ -1,7 +1,7 @@
 # ─── Environment ───
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
 
 # ─── Runtime Data (these are created at runtime, don't commit them) ───
 config.json
@@ -18,6 +18,7 @@ uploads/
 
 # ─── Runtime data directory (SQLite db, backups live here) ───
 data/
+backups/*.db*
 
 # ─── Dependencies ───
 node_modules/
@@ -27,6 +28,13 @@ node_modules/
 *.db-shm
 *.db-wal
 *.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# ─── Keys & Certificates ───
+*.pem
+*.key
 
 # ─── Migrated data ───
 *.migrated

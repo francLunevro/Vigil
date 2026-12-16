@@ -242,10 +242,85 @@ function resolveArg(v, el) {
     return v;
 }
 
+const ALLOWED_HANDLERS = new Map([
+    ['addDashUserUI', addDashUserUI], ['alertSrvChanged', alertSrvChanged], ['backSrv', backSrv],
+    ['backupNow', backupNow], ['cancelGw', cancelGw], ['clearBrandAsset', clearBrandAsset],
+    ['createGwUI', createGwUI], ['delBackup', delBackup], ['dlBackup', dlBackup],
+    ['endGw', endGw], ['errClearLog', errClearLog], ['errLoadMore', errLoadMore],
+    ['errSetFilter', errSetFilter], ['errToggleStack', errToggleStack], ['exportBotConfig', exportBotConfig],
+    ['exportConfig', exportConfig], ['exportStats', exportStats], ['filterCommands', filterCommands],
+    ['filterServers', filterServers], ['loadAudit', loadAudit], ['loadBackups', loadBackups],
+    ['loadDashSessions', loadDashSessions], ['loadDashUsers', loadDashUsers], ['loadErrorAlert', loadErrorAlert],
+    ['loadErrors', loadErrors], ['loadGiveaways', loadGiveaways], ['loadServers', loadServers],
+    ['logout', logout], ['populateGwServers', populateGwServers], ['previewBg', previewBg],
+    ['previewBgBlur', previewBgBlur], ['previewBorder', previewBorder], ['previewColor', previewColor],
+    ['previewAnimPreset', previewAnimPreset], ['previewAnimSpeed', previewAnimSpeed], ['previewDensity', previewDensity],
+    ['toggleLabels', toggleLabels], ['toggleSectionVis', toggleSectionVis], ['previewFont', previewFont],
+    ['previewRadius', previewRadius], ['previewTitle', previewTitle], ['removeDashUserUI', removeDashUserUI],
+    ['rerollGw', rerollGw], ['revokeSession', revokeSession], ['saveErrorAlert', saveErrorAlert],
+    ['saveSettings', saveSettings], ['saveUserScopes', saveUserScopes], ['setLook', setLook],
+    ['showSrv', showSrv], ['showToast', showToast], ['togW', togW], ['toggleBgType', toggleBgType],
+    ['toggleLogCat', toggleLogCat], ['toggleMobileMenu', toggleMobileMenu], ['toggleTheme', toggleTheme],
+    ['toggleUserScopes', toggleUserScopes], ['updateBotAvatar', updateBotAvatar], ['updateBotName', updateBotName],
+    ['updateBotPresence', updateBotPresence], ['uploadBgFile', uploadBgFile], ['uploadBrandAsset', uploadBrandAsset],
+    ['addTrackedChannel', addTrackedChannel], ['clearTrackedChannels', clearTrackedChannels],
+    ['msgSearchFilterChange', msgSearchFilterChange], ['onMsgSearchInput', onMsgSearchInput],
+    ['exportMsgLog', exportMsgLog], ['palRun', palRun], ['removeTrackedChannel', removeTrackedChannel],
+    ['resetGreetingConfig', resetGreetingConfig], ['saveAllLogSettings', saveAllLogSettings],
+    ['saveGreetingConfig', saveGreetingConfig], ['saveSrvSettings', saveSrvSettings],
+    ['toggleRaidMode', toggleRaidMode], ['showSec', showSec], ['toggleNavDrop', toggleNavDrop],
+    ['showSrvTab', showSrvTab], ['toggleGreeting', toggleGreeting], ['updatePreview', updatePreview],
+    ['addSrvNote', addSrvNote], ['banSrvMember', banSrvMember], ['kickSrvMember', kickSrvMember],
+    ['loadInsights', loadInsights], ['loadInvites', loadInvites], ['loadMemberProfile', loadMemberProfile],
+    ['loadMod', loadMod], ['loadMpServers', loadMpServers], ['loadSrvNotes', loadSrvNotes],
+    ['loadTempRoles', loadTempRoles], ['grantTempRoleUI', grantTempRoleUI], ['revokeTempRoleUI', revokeTempRoleUI],
+    ['searchMembers', searchMembers], ['timeoutSrvMember', timeoutSrvMember], ['toggleCompact', toggleCompact],
+    ['warnSrvMember', warnSrvMember], ['addTicketType', addTicketType], ['createTicketPanel', createTicketPanel],
+    ['deleteTicketType', deleteTicketType], ['editQuestions', editQuestions],
+    ['editTicketTypeSettings', editTicketTypeSettings], ['loadTickets', loadTickets],
+    ['previewTicketPanel', previewTicketPanel], ['ticketSetLog', ticketSetLog], ['ticketToggle', ticketToggle],
+    ['ticketToggleLeave', ticketToggleLeave], ['tkClonePanel', tkClonePanel], ['tkCloseModal', tkCloseModal],
+    ['tkDeletePanel', tkDeletePanel], ['tkEditMessage', tkEditMessage], ['tkEditPanel', tkEditPanel],
+    ['tkMarkUnsaved', tkMarkUnsaved], ['tkPrevCreate', tkPrevCreate], ['tkPrevPick', tkPrevPick],
+    ['tkRecFilterSet', tkRecFilterSet], ['tkRenamePanel', tkRenamePanel], ['tkResetChanges', tkResetChanges],
+    ['tkSaveChanges', tkSaveChanges], ['tkSetCount', tkSetCount], ['tkToggleFreq', tkToggleFreq],
+    ['tkToggleRoleChip', tkToggleRoleChip], ['addAMFilter', addAMFilter], ['bulkAMFilter', bulkAMFilter],
+    ['deleteAMFilter', deleteAMFilter], ['exportAMConfig', exportAMConfig], ['importAMConfig', importAMConfig],
+    ['loadAutomod', loadAutomod], ['saveAMChannels', saveAMChannels], ['saveAMRoles', saveAMRoles],
+    ['saveAMRule', saveAMRule], ['toggleAMChanMode', toggleAMChanMode], ['toggleAMChannel', toggleAMChannel],
+    ['toggleAMRole', toggleAMRole], ['toggleAMRule', toggleAMRule], ['uploadTxtFilter', uploadTxtFilter],
+    ['addRoleMenuOptionUI', addRoleMenuOptionUI], ['createReactionRoleUI', createReactionRoleUI],
+    ['createRoleMenuUI', createRoleMenuUI], ['deleteReactionRole', deleteReactionRole],
+    ['deleteRoleMenu', deleteRoleMenu], ['editRoleMenuUI', editRoleMenuUI], ['loadReactionRoles', loadReactionRoles],
+    ['loadRoleMenus', loadRoleMenus], ['publishRoleMenuUI', publishRoleMenuUI],
+    ['removeRoleMenuOptionUI', removeRoleMenuOptionUI], ['saveRoleMenuTitle', saveRoleMenuTitle],
+    ['createApiToken', createApiToken], ['deleteApiToken', deleteApiToken], ['deleteWebhook', deleteWebhook],
+    ['joinVoicePresence', joinVoicePresence], ['joinVoicePresenceUI', joinVoicePresenceUI],
+    ['leaveVoicePresence', leaveVoicePresence], ['loadVoicePresence', loadVoicePresence],
+    ['loadWebhooks', loadWebhooks], ['moveVoicePresence', moveVoicePresence],
+    ['moveVoicePresenceUI', moveVoicePresenceUI], ['setVoicePresenceStatus', setVoicePresenceStatus],
+    ['addTempVoiceTrigger', addTempVoiceTrigger], ['addWarningThresholdUI', addWarningThresholdUI],
+    ['deleteTempVoiceChannel', deleteTempVoiceChannel], ['loadPrefixCommands', loadPrefixCommands],
+    ['loadTempVoice', loadTempVoice], ['loadWarningThresholds', loadWarningThresholds],
+    ['removeTempVoiceTrigger', removeTempVoiceTrigger], ['removeWarningThresholdUI', removeWarningThresholdUI],
+    ['savePrefixUI', savePrefixUI], ['saveRateLimits', saveRateLimits], ['saveTempVoiceConfig', saveTempVoiceConfig],
+    ['copyToClipboard', copyToClipboard], ['createReminderUI', createReminderUI],
+    ['deleteReminderUI', deleteReminderUI], ['loadBanAppeals', loadBanAppeals], ['loadBotActivity', loadBotActivity],
+    ['loadCmdHeatmap', loadCmdHeatmap], ['loadServerCompare', loadServerCompare],
+    ['submitBanAppealUI', submitBanAppealUI], ['updateBanAppealStatusUI', updateBanAppealStatusUI],
+    ['loadReports', loadReports], ['updateReportStatusUI', updateReportStatusUI], ['deleteReportUI', deleteReportUI],
+    ['createAnnouncementUI', createAnnouncementUI], ['createPollUI', createPollUI],
+    ['loadGreetingsEditor', loadGreetingsEditor], ['loadPollsAnnouncements', loadPollsAnnouncements],
+    ['loadCustomCommands', loadCustomCommands], ['saveCustomCommandUI', saveCustomCommandUI],
+    ['editCustomCommandUI', editCustomCommandUI], ['deleteCustomCommandUI', deleteCustomCommandUI],
+    ['createAutoresponderUI', createAutoresponderUI], ['toggleAutoresponderUI', toggleAutoresponderUI],
+    ['deleteAutoresponderUI', deleteAutoresponderUI], ['copyToken', copyToken], ['toggleCollapsed', toggleCollapsed],
+]);
+
 function runNamed(fn, args, ev) {
-    const f = window[fn];
+    const f = ALLOWED_HANDLERS.get(fn);
     if (typeof f !== 'function') {
-        console.warn('[dispatch] no window handler for data-fn="' + fn + '"');
+        console.warn('[dispatch] rejected unregistered handler data-fn="' + fn + '"');
         return;
     }
     try { f.apply(null, args); } catch (err) { console.error('[dispatch] ' + fn + ' failed:', err); }
@@ -300,8 +375,7 @@ document.addEventListener('error', (ev) => {
 
 // ──────────────────── data-fn helper registrations ────────────────────
 // Small handlers referenced by data-fn attributes in generated markup but not
-// exported as top-level section functions (they must exist on window for the
-// delegated dispatcher).
+// exported as top-level section functions.
 import { amTxtUploadClick, srvEmbedSync } from './01-foundation.mjs';
 import { grCoPick, grCoSet } from './02-ui-shell.mjs';
 import { tkRemoveQuestion } from './04-tickets.mjs';
@@ -310,3 +384,8 @@ window.srvEmbedSync = srvEmbedSync;
 window.grCoPick = grCoPick;
 window.grCoSet = grCoSet;
 window.tkRemoveQuestion = tkRemoveQuestion;
+ALLOWED_HANDLERS.set('amTxtUploadClick', amTxtUploadClick);
+ALLOWED_HANDLERS.set('srvEmbedSync', srvEmbedSync);
+ALLOWED_HANDLERS.set('grCoPick', grCoPick);
+ALLOWED_HANDLERS.set('grCoSet', grCoSet);
+ALLOWED_HANDLERS.set('tkRemoveQuestion', tkRemoveQuestion);

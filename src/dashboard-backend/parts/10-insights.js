@@ -47,7 +47,7 @@ function register(app, ctx) {
         const client = getClient();
         if (!client) return res.json([]);
         const metric = req.query.metric || 'members'; // members, joins, leaves, boosts, channels
-        const limit = Math.min(parseInt(req.query.limit) || 10, 50);
+        const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 10, 50));
         const scoped = getScopedGuildIds(req);
         const servers = client.guilds.cache.filter(g => scoped === null || scoped.has(String(g.id))).map(g => {
             const stats = getGuildStats(g.id);
@@ -66,7 +66,7 @@ function register(app, ctx) {
     app.get('/api/stats/commands/heatmap', requireAuth, (req, res) => {
         const client = getClient();
         if (!client) return res.json({});
-        const days = Math.min(parseInt(req.query.days) || 7, 30);
+        const days = Math.max(1, Math.min(parseInt(req.query.days, 10) || 7, 30));
         const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
         const db = getDb();
         const allRows = db.prepare('SELECT command, guild_id, COUNT(*) as count FROM command_usage WHERE used_at > ? GROUP BY command, guild_id ORDER BY count DESC LIMIT 500').all(cutoff);
@@ -184,7 +184,7 @@ function register(app, ctx) {
     // that had never recorded a join showed nothing at all, every row claimed to
     // have just happened, and leaves could never appear.
     app.get('/api/activity', requireAuth, (req, res) => {
-        const limit = Math.min(parseInt(req.query.limit) || 50, 200);
+        const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 50, 200));
         res.json(getActivity({ scopedGuildIds: getScopedGuildIds(req), limit }));
     });
 

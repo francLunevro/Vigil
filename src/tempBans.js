@@ -26,7 +26,7 @@ async function applyTempBan(guild, userId, reason, durationLabel, durationMs, de
     const unbanAt = bannedAt + durationMs;
     const marker = randomUUID();
     db.prepare(`
-        INSERT INTO temp_bans (guild_id, user_id, reason, banned_at, unban_at, ban_marker)
+        INSERT OR REPLACE INTO temp_bans (guild_id, user_id, reason, banned_at, unban_at, ban_marker)
         VALUES (?, ?, ?, ?, ?, ?)
     `).run(guild.id, userId, reason, bannedAt, unbanAt, marker);
     try {

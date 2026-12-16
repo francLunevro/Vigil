@@ -76,6 +76,3 @@ if (b.title) { document.querySelector('h1').textContent = b.title; document.titl
 if (safe(b.faviconUrl)) { const l = document.createElement('link'); l.rel = 'icon'; l.href = b.faviconUrl; document.head.appendChild(l) }
 if (safe(b.logoUrl)) { document.querySelector('.icon-wrap').innerHTML = '<img src="' + b.logoUrl.replace(/"/g, '&quot;') + '" style="width:32px;height:32px;border-radius:8px;object-fit:cover;" alt="">' }
 } catch { } })();
-
-// ═══ Bugs badge ═══
-const bugEl = document.createElement('div'); bugEl.style.cssText = 'position:fixed;bottom:12px;right:14px;z-index:10;font-size:9px;color:rgba(255,255,255,0.06);font-family:Inter,sans-serif;letter-spacing:0.2px;pointer-events:none;transition:color 0.3s'; bugEl.textContent = 'Bugs? DM .nlux.'; (function () { const o = new MutationObserver(() => { bugEl.style.color = document.body.classList.contains('light-mode') ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)' }); o.observe(document.body, { attributes: true, attributeFilter: ['class'] }) })(); document.body.appendChild(bugEl);

@@ -82,9 +82,19 @@ function setProp(name, value) {
 }
 
 // URL guard shared with the login page / branding consumers: only https URLs
-// and same-origin /uploads paths may be injected into the DOM.
+// and same-origin /uploads paths without CSS/HTML breakout characters may be
+// injected into the DOM or stylesheets.
 export function safeUrl(u) {
-    return typeof u === 'string' && (/^https:\/\//.test(u) || /^\/uploads\//.test(u)) ? u : null;
+    if (typeof u !== 'string') return null;
+    const trimmed = u.trim();
+    if (!trimmed || /[\s"'()\\<>\u0000-\u001f]/.test(trimmed)) return null;
+    if (/^\/uploads\/[a-zA-Z0-9._-]+$/.test(trimmed)) return trimmed;
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'https:' ? parsed.href : null;
+    } catch {
+        return null;
+    }
 }
 
 function applyFavicon(url) {
@@ -155,7 +165,7 @@ export function applyConfig(c, isDark) {
     // Custom background image (uploads land in /uploads, URLs must be https).
     const bg = c.backgroundType !== 'none' ? safeUrl(c.backgroundImage) : null;
     if (bg) {
-        document.body.style.backgroundImage = 'url(' + bg + ')';
+        document.body.style.backgroundImage = 'url("' + bg + '")';
         document.body.style.backgroundSize = 'cover';
         document.body.style.backgroundPosition = 'center';
         document.body.style.backgroundAttachment = 'fixed';

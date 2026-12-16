@@ -92,7 +92,11 @@ function useTheme(configDark) {
     const [theme, setTheme] = useState(() => {
         if (configDark === true) return 'dark';
         if (configDark === false) return 'light';
-        return localStorage.getItem('vigil-theme') || 'dark';
+        try {
+            return localStorage.getItem('vigil-theme') || 'dark';
+        } catch {
+            return 'dark';
+        }
     });
 
     useEffect(() => {
@@ -103,7 +107,9 @@ function useTheme(configDark) {
 
     useEffect(() => {
         document.documentElement.classList.toggle('light-mode', theme === 'light');
-        localStorage.setItem('vigil-theme', theme);
+        try {
+            localStorage.setItem('vigil-theme', theme);
+        } catch { /* storage blocked in private/sandboxed mode */ }
     }, [theme]);
 
     return [theme, () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))];

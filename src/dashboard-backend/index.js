@@ -47,16 +47,64 @@ function createDashboard() {
     const trustProxy = !configured ? 'loopback'
         : ['0', 'false'].includes(configured) ? false : peers;
     app.set('trust proxy', trustProxy);
+    app.disable('x-powered-by');
 
-    // Defense-in-depth CSP. No 'unsafe-inline' in script-src: the frontend
-    // dispatches all events through a delegated listener reading data-fn /
-    // data-args attributes (see dashboard/parts/00-entry.mjs), so inline event
-    // handlers and injected <script> are both dead.
+    // Defense-in-depth HTTP security headers + CSP. No 'unsafe-inline' in
+    // script-src: the frontend dispatches all events through a delegated
+    // listener reading data-fn / data-args attributes (see
+    // dashboard/parts/00-entry.mjs), so inline event handlers and injected
+    // <script> are both dead.
     app.use((req, res, next) => {
         res.setHeader(
             'Content-Security-Policy',
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.discordapp.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.discordapp.com; connect-src 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
         );
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('X-Frame-Options', 'DENY');
+        if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+            res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        }
+        if (req.path.startsWith('/api/')) {
+            res.setHeader('Cache-Control', 'no-store');
+        }
+        next();
+    });
+
+    // Defense-in-depth CSRF check for cookie-authenticated dashboard mutations.
+    // SameSite=Strict is the primary control; verifying Sec-Fetch-Site / Origin /
+    // Referer adds explicit server-side enforcement against cross-site forms and
+    // misconfigured proxy topologies while keeping bearer-only /api/v1/* and
+    // non-browser clients without Fetch/Origin headers working.
+    app.use((req, res, next) => {
+        const method = req.method.toUpperCase();
+        if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
+        if (!req.path.startsWith('/api/') || req.path.startsWith('/api/v1/')) return next();
+
+        const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+        if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'same-site' && fetchSite !== 'none') {
+            return res.status(403).json({ error: 'Cross-site request blocked' });
+        }
+
+        const expectedHost = String(req.get('host') || '').toLowerCase();
+        const origin = req.headers.origin;
+        if (origin && expectedHost) {
+            try {
+                if (new URL(origin).host.toLowerCase() !== expectedHost) {
+                    return res.status(403).json({ error: 'Cross-origin request blocked' });
+                }
+            } catch {
+                return res.status(403).json({ error: 'Invalid Origin header' });
+            }
+        } else if (req.headers.referer && expectedHost) {
+            try {
+                if (new URL(req.headers.referer).host.toLowerCase() !== expectedHost) {
+                    return res.status(403).json({ error: 'Cross-origin Referer blocked' });
+                }
+            } catch {
+                return res.status(403).json({ error: 'Invalid Referer header' });
+            }
+        }
         next();
     });
 

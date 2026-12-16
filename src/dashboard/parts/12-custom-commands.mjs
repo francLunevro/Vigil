@@ -179,7 +179,10 @@ export async function createAutoresponderUI(serverId) {
 }
 
 export async function toggleAutoresponderUI(serverId, id) {
-    const tg = document.querySelector('[data-ar-toggle="' + id + '"]');
+    const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+        ? CSS.escape(String(id))
+        : String(id).replace(/["\\]/g, '\\$&');
+    const tg = document.querySelector('[data-ar-toggle="' + safeId + '"]');
     const enabled = !(tg && tg.classList.contains('on'));
     try {
         const r = await fetch('/api/server/' + serverId + '/autoresponders/' + encodeURIComponent(id), {

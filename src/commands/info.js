@@ -36,7 +36,7 @@ async function executeStatus(interaction) {
             { name: 'Uptime', value: uptime, inline: true },
             { name: 'Servers', value: String(guildCount), inline: true },
             { name: 'Users', value: formatNumber(userCount), inline: true },
-            { name: 'Commands', value: '35+ total', inline: true },
+            { name: 'Commands', value: String(Object.keys(require('./registry').commandRegistry).length) + ' total', inline: true },
             { name: 'Memory (RSS)', value: (mem.rss / 1024 / 1024).toFixed(1) + ' MB', inline: true },
             { name: 'Heap Used', value: (mem.heapUsed / 1024 / 1024).toFixed(1) + ' MB', inline: true },
             { name: 'CPU Cores', value: String(os.cpus().length), inline: true },
