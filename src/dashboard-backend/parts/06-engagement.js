@@ -208,6 +208,7 @@ function register(app, ctx) {
         const { roleId, label, emoji, description } = req.body || {};
         if (!roleId) return res.status(400).json({ error: 'Missing roleId' });
         try {
+            if (!getRoleMenu(guild.id, req.params.messageId)) return res.status(404).json({ error: 'Menu not found' });
             const role = guild.roles.cache.get(roleId);
             if (!role) return res.status(400).json({ error: 'Role not found' });
             const blocked = checkRoleAssignment({

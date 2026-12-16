@@ -12,6 +12,7 @@ const path = require('path');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'interactions-test-'));
 process.env.DATA_DIR = tmp;
+process.env.OWNER_ID = '111';
 
 const { closeDb, getDb } = require('../src/db');
 const { handleInteraction, endPoll, recordPoll, checkPolls, setPollClient } = require('../src/interactions');
@@ -336,8 +337,10 @@ test('pa_ anonymous revote replaces the previous option', async () => {
     const i2 = makeInteraction({ ...buttonOpts('pa_vote_1'), guild, messageId: 'mPa1', embeds: POLL_EMBED });
     await handleInteraction(i1);
     await handleInteraction(i2);
-    const rows = getDb().prepare("SELECT option_index FROM poll_votes WHERE message_id = 'mPa1' AND user_id = '111'").all();
+    const rows = getDb().prepare("SELECT option_index FROM poll_votes WHERE message_id = 'mPa1'").all();
     assert.strictEqual(rows.length, 1, 'anonymous revote must keep exactly one row');
+    const raw = getDb().prepare("SELECT COUNT(*) AS n FROM poll_votes WHERE message_id = 'mPa1' AND user_id = '111'").get().n;
+    assert.strictEqual(raw, 0, 'anonymous polls must not store the raw user id');
     assert.strictEqual(rows[0].option_index, 1);
     assert.match(i2.__calls.followUp[0].content, /anonymously cast/);
 });
@@ -698,6 +701,8 @@ test('tvc_create reuse path says moved back', async () => {
 });
 
 test('tvc_lock by a non-owner is rejected', async () => {
+    const prevOwner = process.env.OWNER_ID; process.env.OWNER_ID = 'botOwnerNotClicker';
+    try {
     const guild = makeGuild({ id: 'gVc3' });
     const restore = patch(tv, {
         getMemberChannelFor: () => ({ row: { owner_id: 'someoneElse' }, channel: { id: 'vc3' } }),
@@ -707,6 +712,7 @@ test('tvc_lock by a non-owner is rejected', async () => {
         await handleInteraction(i);
         assert.match(i.__calls.reply[0].content, /Only the channel owner can lock/);
     } finally { restore(); }
+    } finally { process.env.OWNER_ID = prevOwner; }
 });
 
 test('tvc_lock by the owner locks the channel; tvc_unlock unlocks', async () => {
@@ -812,6 +818,8 @@ test('tvc_claim transfers ownership when the owner left', async () => {
 });
 
 test('tvc_delete is owner-gated and calls deleteOwnedChannel', async () => {
+    const prevOwner = process.env.OWNER_ID; process.env.OWNER_ID = 'botOwnerNotClicker';
+    try {
     const guild = makeGuild({ id: 'gVc9' });
     let deleted = false;
     const restore = patch(tv, {
@@ -835,6 +843,7 @@ test('tvc_delete is owner-gated and calls deleteOwnedChannel', async () => {
         assert.strictEqual(deleted, true);
         assert.match(i.__calls.reply[0].content, /Deleted your temp voice channel/);
     } finally { restore2(); }
+    } finally { process.env.OWNER_ID = prevOwner; }
 });
 
 test('unknown tvc action gets the unknown-action reply', async () => {
@@ -870,6 +879,8 @@ test('tvc_modal_rename renames the owned channel', async () => {
 });
 
 test('tvc_modal_rename by a non-owner is rejected', async () => {
+    const prevOwner = process.env.OWNER_ID; process.env.OWNER_ID = 'botOwnerNotClicker';
+    try {
     const guild = makeGuild({ id: 'gVc12' });
     const restore = patch(tv, {
         getMemberChannelFor: () => ({ row: { owner_id: 'other' }, channel: { id: 'vc12' } }),
@@ -879,6 +890,7 @@ test('tvc_modal_rename by a non-owner is rejected', async () => {
         await handleInteraction(i);
         assert.match(i.__calls.reply[0].content, /Only the channel owner/);
     } finally { restore(); }
+    } finally { process.env.OWNER_ID = prevOwner; }
 });
 
 test('tvc_modal_limit accepts 0-99 and rejects out-of-range', async () => {

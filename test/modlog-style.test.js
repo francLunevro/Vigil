@@ -16,6 +16,7 @@ const path = require('path');
 // Isolate BEFORE requiring db — DB_PATH is computed at module load.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'modlog-style-test-'));
 process.env.DATA_DIR = tmp;
+process.env.OWNER_ID = '999';
 process.env.UPLOADS_DIR = path.join(tmp, 'uploads');
 
 const { closeDb } = require('../src/db');

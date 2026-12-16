@@ -15,7 +15,8 @@ process.env.DATA_DIR = tmp;
 process.env.UPLOADS_DIR = path.join(tmp, 'uploads');
 process.env.OWNER_ID = 'owner-user';
 const writeOnlyUser = '200000000000000012';
-process.env.DASHBOARD_STAFF_CAPABILITIES = JSON.stringify({ [writeOnlyUser]: ['records:write'] });
+const tenantUser = '200000000000000011';
+process.env.DASHBOARD_STAFF_CAPABILITIES = JSON.stringify({ [writeOnlyUser]: ['records:write'], [tenantUser]: ['records:read', 'records:write'] });
 
 const { createDashboard, setDashboardClient, addDashUser } = require('../src/dashboard');
 const { getDb, closeDb } = require('../src/db');
@@ -88,10 +89,10 @@ test('setup: scoped session and cross-guild fixtures', async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     PORT = server.address().port;
 
-    const { accessToken } = addDashUser('tenant-user', 'test');
+    const { accessToken } = addDashUser(tenantUser, 'test');
     getDb().prepare('INSERT OR REPLACE INTO dash_user_guilds (user_id, guild_id, granted_at) VALUES (?, ?, ?)')
-        .run('tenant-user', 'guild-aaa', Date.now());
-    const login = await request('POST', '/api/login', { body: { discordId: 'tenant-user', accessToken } });
+        .run(tenantUser, 'guild-aaa', Date.now());
+    const login = await request('POST', '/api/login', { body: { discordId: tenantUser, accessToken } });
     assert.strictEqual(login.status, 200);
     scopedCookie = cookieFrom(login);
 
@@ -210,12 +211,12 @@ test('a scoped user cannot list or DM another user through the reminders API', a
         body: { userId: '900000000000000999', text: 'Scoped reminder', durationMs: 600000 },
     });
     assert.strictEqual(scopedMade.status, 200);
-    assert.strictEqual(scopedMade.body.reminder.userId, 'tenant-user');
+    assert.strictEqual(scopedMade.body.reminder.userId, tenantUser);
 
     const listed = await request('GET', '/api/reminders', { headers: { Cookie: scopedCookie } });
     assert.strictEqual(listed.status, 200);
     assert.ok(listed.body.length >= 1);
-    assert.ok(listed.body.every(r => r.userId === 'tenant-user'), 'only reminders owned by the caller are listed');
+    assert.ok(listed.body.every(r => r.userId === tenantUser), 'only reminders owned by the caller are listed');
     assert.ok(!listed.raw.includes('Owner private reminder'), 'another user reminder text must not leak');
 
     // Deleting by id alone is not enough: the row must belong to the caller.
@@ -398,6 +399,7 @@ test('role menu routes reject foreign menu IDs before any Discord message access
     assert.ok(menus.createRoleMenu(guildA.id, localId, 'local-channel', 'Local'));
     assert.strictEqual(menus.createRoleMenu(guildA.id, messageId, 'local-channel', 'Duplicate'), false);
     guildA.members.me = { roles: { highest: {} } };
+    guildA.members.cache.set(tenantUser, { id: tenantUser, permissions: { has: () => true }, roles: { highest: { position: 100, comparePositionTo: () => 1 } } });
     guildA.roles.cache.set(roleId, { name: 'Fixture role', comparePositionTo: () => -1 });
     let fetches = 0;
     guildA.channels.cache.set('local-channel', { messages: { fetch: async () => { fetches++; return null; } } });
@@ -453,9 +455,9 @@ test('SSE filters current grants, closes revoked and expired sessions, and keeps
         send(guildA.id, 'initial-marker');
         assert.ok(!(await readThrough(scoped, 'initial-marker')).includes('foreign-marker'));
 
-        getDb().prepare('DELETE FROM dash_user_guilds WHERE user_id = ? AND guild_id = ?').run('tenant-user', guildA.id);
+        getDb().prepare('DELETE FROM dash_user_guilds WHERE user_id = ? AND guild_id = ?').run(tenantUser, guildA.id);
         send(guildA.id, 'removed-grant-marker');
-        getDb().prepare('INSERT INTO dash_user_guilds (user_id, guild_id, granted_at) VALUES (?, ?, ?)').run('tenant-user', guildB.id, Date.now());
+        getDb().prepare('INSERT INTO dash_user_guilds (user_id, guild_id, granted_at) VALUES (?, ?, ?)').run(tenantUser, guildB.id, Date.now());
         send(guildB.id, 'new-grant-marker');
         assert.ok(!(await readThrough(scoped, 'new-grant-marker')).includes('removed-grant-marker'));
 

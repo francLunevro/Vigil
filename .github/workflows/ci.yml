@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, vigil-development]
   pull_request:
 
 jobs:
@@ -34,7 +34,7 @@ jobs:
         run: npm test
 
   lint:
-    name: Lint
+    name: Lint & Security Checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -54,6 +54,9 @@ jobs:
 
       - name: Verify dashboard data-args attributes
         run: node scripts/verify-data-args.mjs
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
 
   build:
     name: Build React dashboard
