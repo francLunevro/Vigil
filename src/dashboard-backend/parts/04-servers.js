@@ -13,6 +13,7 @@ const { getModDmConfig, setModDmConfig } = require('../../modDm');
 const { LOG_CATEGORIES } = require('../../constants');
 const { logError } = require('../../logError');
 const { sanitizeForDB, sanitizeName } = require('../../helpers');
+const { fetchAvatar } = require('../../imageSafety');
 const { getClient } = require('../core');
 const { recordAuditTrail } = require('../../db');
 
@@ -200,13 +201,17 @@ function register(app, ctx) {
     app.post('/api/server/:id/prefix', requireAuth, (req, res) => {
         const client = getClient();
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
+        if (!checkOwner(req)) return res.status(403).json({ error: 'Only the bot owner can change the command prefix' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const { prefix } = req.body;
-        if (!prefix || prefix.length > 5) return res.status(400).json({ error: 'Prefix must be 1-5 characters' });
-        updateGuildConfig(guild.id, (cfg) => { cfg.prefix = prefix; return cfg; });
-        recordAuditTrail({ type: 'config', userId: getSessionUser(req), guildId: guild.id, action: 'prefix.update', details: { prefix } });
-        res.json({ success: true, prefix });
+        const { prefix } = req.body || {};
+        const cleanPrefix = typeof prefix === 'string' ? prefix.trim() : '';
+        if (!cleanPrefix || cleanPrefix.length > 5 || /\s/.test(cleanPrefix)) {
+            return res.status(400).json({ error: 'Prefix must be 1-5 characters with no spaces' });
+        }
+        updateGuildConfig(guild.id, (cfg) => { cfg.prefix = cleanPrefix; return cfg; });
+        recordAuditTrail({ type: 'config', userId: getSessionUser(req), guildId: guild.id, action: 'prefix.update', details: { prefix: cleanPrefix } });
+        res.json({ success: true, prefix: cleanPrefix });
     });
 
     // ── Welcome/Goodbye Config ──
@@ -307,16 +312,27 @@ function register(app, ctx) {
         if (!checkOwner(req)) return res.status(403).json({ error: 'Only the bot owner can create webhooks' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const { name, channelId, avatar } = req.body;
+        const { name, channelId, avatar } = req.body || {};
         if (!name || !channelId) return res.status(400).json({ error: 'Missing name or channelId' });
         const channel = guild.channels.cache.get(channelId);
         if (!channel || !channel.isTextBased()) return res.status(400).json({ error: 'Invalid channel' });
+        let safeAvatar;
+        if (avatar !== undefined && avatar !== null && avatar !== '') {
+            if (typeof avatar !== 'string') return res.status(400).json({ error: 'Invalid avatar URL' });
+            try {
+                safeAvatar = await fetchAvatar(avatar);
+            } catch (err) {
+                return res.status(400).json({ error: err.message || 'Invalid avatar URL' });
+            }
+        }
         try {
-            const webhook = await channel.createWebhook({ name: sanitizeName(name), avatar });
+            const cleanName = sanitizeName(name);
+            const webhook = await channel.createWebhook({ name: cleanName, avatar: safeAvatar });
+            recordAuditTrail({ type: 'config', userId: getSessionUser(req), guildId: guild.id, action: 'webhook.create', details: { webhookId: webhook.id, channelId, name: cleanName } });
             res.json({ success: true, webhook: { id: webhook.id, name: webhook.name, url: webhook.url } });
         } catch (err) {
             logError(err, 'dashboard', 'webhook_create');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to create webhook' });
         }
     });
 
@@ -330,10 +346,11 @@ function register(app, ctx) {
             const webhook = await guild.fetchWebhook(req.params.webhookId);
             if (!webhook) return res.status(404).json({ error: 'Webhook not found' });
             await webhook.delete();
+            recordAuditTrail({ type: 'config', userId: getSessionUser(req), guildId: guild.id, action: 'webhook.delete', details: { webhookId: req.params.webhookId } });
             res.json({ success: true });
         } catch (err) {
             logError(err, 'dashboard', 'webhook_delete');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to delete webhook' });
         }
     });
 

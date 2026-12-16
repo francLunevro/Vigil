@@ -1,6 +1,6 @@
 const { EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
 const { createRoleMenu, getRoleMenus, addRoleMenuOption, getRoleMenuOptions, removeRoleMenuOption } = require('../roleMenus');
-const { hierarchyBlock } = require('../modGuard');
+const { hierarchyBlock, roleHasDangerousPermissions } = require('../modGuard');
 
 async function executeRoleMenu(interaction) {
     const sub = interaction.options.getSubcommand();
@@ -44,8 +44,11 @@ async function executeRoleMenu(interaction) {
         const label = interaction.options.getString('label') || role.name;
         const emoji = interaction.options.getString('emoji') || null;
 
-        if (role.managed) {
-            return interaction.reply({ content: '⚠️ Cannot add managed/bot roles to a role menu.', ephemeral: true });
+        if (role.managed || role.id === guild.id) {
+            return interaction.reply({ content: '⚠️ Cannot add managed/bot or @everyone roles to a role menu.', ephemeral: true });
+        }
+        if (roleHasDangerousPermissions(role)) {
+            return interaction.reply({ content: '⚠️ Roles with administrative or moderation permissions cannot be made self-assignable.', ephemeral: true });
         }
         if (role.comparePositionTo(guild.members.me.roles.highest) >= 0) {
             return interaction.reply({ content: '⚠️ That role is higher than my highest role. I cannot assign it.', ephemeral: true });

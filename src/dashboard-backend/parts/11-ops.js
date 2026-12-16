@@ -27,7 +27,7 @@ function register(app, ctx) {
     });
 
     app.post('/api/tokens', requireAuth, requireOwner, (req, res) => {
-        const { name, scopes, expiresInDays } = req.body;
+        const { name, scopes, expiresInDays } = req.body || {};
         const created = createApiToken({ name, scopes, expiresInDays });
         if (created.error) return res.status(400).json({ error: created.error });
         // Audit records the entry's id, name and scopes only, never the token value.
@@ -52,7 +52,7 @@ function register(app, ctx) {
     });
 
     app.post('/api/ratelimit/config', requireAuth, requireOwner, (req, res) => {
-        const { global, login, api, modActions } = req.body;
+        const { global, login, api, modActions } = req.body || {};
         const config = getRateLimitConfig();
         const merge = (incoming, current) => ({
             windowMs: Math.max(1000, Number(incoming.windowMs) || current.windowMs),
@@ -219,7 +219,7 @@ function register(app, ctx) {
                 version: require('../../../package.json').version || '1.0.0',
                 // Core config
                 guildConfigs: db.prepare('SELECT * FROM guild_config').all(),
-                botConfig: db.prepare('SELECT * FROM bot_config').all(),
+                botConfig: db.prepare("SELECT * FROM bot_config WHERE key <> 'dashboard_password_fingerprint'").all(),
                 permissions: db.prepare('SELECT * FROM permissions').all(),
                 reactionRoles: db.prepare('SELECT * FROM reaction_roles').all(),
                 // Moderation

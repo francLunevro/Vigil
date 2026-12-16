@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const sharp = require('sharp');
 const MAX_IMAGE_PIXELS = 16_000_000;
@@ -20,8 +20,13 @@ async function sanitizeImage(bytes) {
     if (!type || bytes.length > MAX_IMAGE_BYTES) throw new Error('Invalid image.');
     const image = sharp(bytes, { animated: true, limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' });
     const metadata = await image.metadata();
+    const width = Number(metadata.width);
+    const height = Number(metadata.pageHeight || metadata.height);
+    const pages = Number(metadata.pages || 1);
     if (metadata.format !== (type === 'jpg' ? 'jpeg' : type) ||
-        metadata.width * (metadata.pageHeight || metadata.height) * (metadata.pages || 1) > MAX_IMAGE_PIXELS) {
+        !Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(pages) ||
+        width <= 0 || height <= 0 || pages <= 0 ||
+        width * height * pages > MAX_IMAGE_PIXELS) {
         throw new Error('Invalid image dimensions or format.');
     }
     const clean = await image.toFormat(metadata.format).toBuffer();

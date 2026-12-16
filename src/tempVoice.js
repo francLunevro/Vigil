@@ -690,6 +690,29 @@ function handleVoiceStateUpdate(oldState, newState) {
 
 // ──────────────────── Boot cleanup ────────────────────
 
+async function cleanupGuildOrphans(guild) {
+    if (!guild || !guild.id || guild.available === false) return;
+    const rows = getSpawned(guild.id);
+    const now = Date.now();
+    for (const row of rows) {
+        try {
+            await withChannelAction(row.channel_id, async () => {
+                const channel = await findLiveChannel(guild, row.channel_id);
+                if (!channel) { removeSpawned(row.channel_id); return; }
+                // A fresh channel may still be waiting for voice-state sync.
+                if (row.created_at <= now - 60000 && channel.members?.size === 0) {
+                    await deleteSpawnedChannel(channel, 'Temp voice channel empty (restart cleanup)');
+                } else if (row.retiring && channel.members?.size > 0) {
+                    setRetiring(row.channel_id, false);
+                }
+            });
+        } catch (err) {
+            if (err.code !== 'TEMP_VC_BUSY') logError(err, 'tempvoice', 'orphan_delete_' + row.channel_id);
+        }
+    }
+    await updatePanels(guild);
+}
+
 // After restart: drop rows for channels that no longer exist and delete
 // spawned channels that are empty (channels still in use are kept).
 async function cleanupOrphans(client) {
@@ -704,7 +727,6 @@ async function cleanupOrphans(client) {
             await withChannelAction(row.channel_id, async () => {
                 const channel = await findLiveChannel(guild, row.channel_id);
                 if (!channel) { removeSpawned(row.channel_id); return; }
-                // A fresh channel may still be waiting for voice-state sync.
                 if (row.created_at <= now - 60000 && channel.members?.size === 0) {
                     await deleteSpawnedChannel(channel, 'Temp voice channel empty (restart cleanup)');
                 } else if (row.retiring && channel.members?.size > 0) {
@@ -762,6 +784,7 @@ module.exports = {
     buildPanelMessage,
     buildPanelComponents,
     handleVoiceStateUpdate,
+    cleanupGuildOrphans,
     cleanupOrphans,
     stopTempVoice,
 };

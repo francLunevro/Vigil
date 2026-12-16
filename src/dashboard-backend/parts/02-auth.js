@@ -12,11 +12,11 @@ const {
 
 // ── Auth (password OR Discord ID + Access Token) ──
 const RECORD_CAPABILITIES = new Set(['records:read', 'records:write']);
-const RECORD_PATH = /^\/(?:notes|reports|ban-appeals)(?:\/|$)|^\/member\/[^/]+\/profile(?:\/|$)/i;
+const RECORD_PATH = /^\/(?:notes|reports|ban-appeals|messages|modstats|auditlog|tickets|temp-roles)(?:\/|$)|^\/member\/[^/]+\/profile(?:\/|$)/i;
 
 function configuredStaffCapabilities() {
     const raw = process.env.DASHBOARD_STAFF_CAPABILITIES;
-    if (!raw) return new Map();
+    if (!raw) return { configured: false, map: new Map() };
     let config;
     try { config = JSON.parse(raw); } catch { /* handled below */ }
     if (!config || typeof config !== 'object' || Array.isArray(config) ||
@@ -24,11 +24,14 @@ function configuredStaffCapabilities() {
             !Array.isArray(capabilities) || capabilities.some(capability => !RECORD_CAPABILITIES.has(capability)))) {
         throw new Error('Invalid DASHBOARD_STAFF_CAPABILITIES configuration');
     }
-    return new Map(Object.entries(config).map(([id, capabilities]) => [id, new Set(capabilities)]));
+    return {
+        configured: true,
+        map: new Map(Object.entries(config).map(([id, capabilities]) => [id, new Set(capabilities)])),
+    };
 }
 
 function register(app, ctx) {
-    const staffCapabilities = configuredStaffCapabilities();
+    const { configured: staffCapabilitiesConfigured, map: staffCapabilities } = configuredStaffCapabilities();
     function resolveSession(token) {
         const session = sessions.get(token);
         if (!session) return null;
@@ -150,13 +153,14 @@ function register(app, ctx) {
     // caller on the request path; everything downstream reads req.sessionToken,
     // which the middleware sets for every request (authenticated or not).
     function sessionTokenFrom(req) {
-        return req.headers.cookie?.match(/session=([^;]+)/)?.[1] || null;
+        return req.headers.cookie?.match(/(?:^|;\s*)session=([^;]+)/)?.[1] || null;
     }
 
     app.post('/api/logout', (req, res) => {
         const token = sessionTokenFrom(req);
         if (token) sessions.delete(token);
-        res.clearCookie('session', { path: '/' });
+        const { maxAge: _maxAge, ...clearOpts } = sessionCookieOptions(req);
+        res.clearCookie('session', clearOpts);
         res.json({ success: true });
     });
 
@@ -229,8 +233,10 @@ function register(app, ctx) {
 
     function hasRecordCapability(req, capability) {
         if (checkOwner(req)) return true;
+        if (!req.authenticated) return false;
+        if (!staffCapabilitiesConfigured) return true;
         const configured = staffCapabilities.get(req.discordUserId);
-        return req.authenticated && (!configured || configured.has(capability));
+        return !!(configured && configured.has(capability));
     }
 
     // Match and decode guild IDs using the same router as the handlers.

@@ -1,6 +1,6 @@
 const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const { getReactionRoles, addReactionRole, removeAllForMessage } = require('../reactionRoles');
-const { hierarchyBlock } = require('../modGuard');
+const { hierarchyBlock, roleHasDangerousPermissions } = require('../modGuard');
 // Normalize emoji string: convert Discord's <:name:id> or <a:name:id> to name:id
 function normalizeEmoji(str) {
     const m = str.match(/<a?:(\w+):(\d+)>/);
@@ -26,6 +26,9 @@ async function executeReactionRole(interaction) {
         }
         if (role.managed || role.id === guild.id) {
             return interaction.reply({ content: '\u26A0\uFE0F I cannot manage that role.', ephemeral: true });
+        }
+        if (roleHasDangerousPermissions(role)) {
+            return interaction.reply({ content: '\u26A0\uFE0F Roles with administrative or moderation permissions cannot be made self-assignable.', ephemeral: true });
         }
         if (guild.members.me.roles.highest.position <= role.position) {
             return interaction.reply({ content: '\u26A0\uFE0F That role is higher than my highest role.', ephemeral: true });

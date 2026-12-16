@@ -1,11 +1,11 @@
 // ──────────────────── Part 07: Voice ────────────────────
 // Voice presence control and temp (join-to-create) voice channels.
 
-const { getPresence, joinChannel, moveChannel, leaveChannel, setStatusText, restoreAllPresences } = require('../../voicePresence');
+const { getPresence, joinChannel, moveChannel, leaveChannel, setStatusText, restoreGuildPresence } = require('../../voicePresence');
 const {
     getConfig: getTempVoiceConfig, setConfig: setTempVoiceConfig,
     getTriggers, setTrigger, removeTrigger, getSpawned,
-    registerPanel, getPanels, removePanelsForChannel, updatePanels, cleanupOrphans,
+    registerPanel, getPanels, removePanelsForChannel, updatePanels, cleanupGuildOrphans,
     buildPanelMessage,
     DEFAULT_TEMPLATE,
 } = require('../../tempVoice');
@@ -105,11 +105,11 @@ function register(app, ctx) {
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
         try {
-            await restoreAllPresences(client);
+            await restoreGuildPresence(guild);
             res.json({ success: true });
         } catch (err) {
             logError(err, 'dashboard', 'voice_presence_restore');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to restore voice presence' });
         }
     });
 
@@ -239,11 +239,11 @@ function register(app, ctx) {
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
         try {
-            await cleanupOrphans(client);
+            await cleanupGuildOrphans(guild);
             res.json({ success: true });
         } catch (err) {
             logError(err, 'dashboard', 'tempvoice_cleanup');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to clean up temp voice channels' });
         }
     });
 }

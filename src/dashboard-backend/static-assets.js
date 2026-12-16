@@ -12,7 +12,13 @@ const express = require('express');
 function buildAssetMiddleware(dir) {
     const serve = express.static(dir, { index: false });
     return function assetMiddleware(req, res, next) {
-        if (/\.map$/i.test(String(req.path || ''))) {
+        let decodedPath;
+        try {
+            decodedPath = decodeURIComponent(String(req.path || ''));
+        } catch {
+            return res.status(400).json({ error: 'Malformed path' });
+        }
+        if (/\.map$/i.test(decodedPath)) {
             return res.status(404).json({ error: 'Not found' });
         }
         return serve(req, res, next);

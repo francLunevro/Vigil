@@ -12,6 +12,7 @@ const { sanitizeForDB, sanitizeForEmbed } = require('../../helpers');
 const { EmbedBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, ActionRowBuilder } = require('discord.js');
 const { getClient } = require('../core');
 const { parseWinnerIds } = require('../../giveaways');
+const { checkRoleAssignment } = require('../../modGuard');
 
 function register(app, ctx) {
     const { requireAuth, checkOwner, filterByScope, getSessionUser } = ctx;
@@ -41,18 +42,28 @@ function register(app, ctx) {
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const { messageId, channelId, emoji, roleId, label } = req.body;
+        const { messageId, channelId, emoji, roleId, label } = req.body || {};
         if (!messageId || !channelId || !emoji || !roleId) return res.status(400).json({ error: 'Missing required fields' });
         try {
             const channel = guild.channels.cache.get(channelId);
             if (!channel) return res.status(400).json({ error: 'Channel not found' });
             const role = guild.roles.cache.get(roleId);
             if (!role) return res.status(400).json({ error: 'Role not found' });
+            const blocked = checkRoleAssignment({
+                guild,
+                actorId: req.discordUserId,
+                role,
+                isOwnerActor: checkOwner(req),
+                selfAssignable: true,
+                failClosed: true,
+            });
+            if (blocked) return res.status(403).json({ error: blocked });
             const result = addReactionRole(guild.id, messageId, channelId, emoji, roleId, label || null);
+            recordAuditTrail({ type: 'reactionrole', userId: getSessionUser(req), guildId: guild.id, action: 'reactionrole.add', details: { messageId: String(messageId), roleId: String(roleId) } });
             res.json({ success: true, roles: result });
         } catch (err) {
             logError(err, 'dashboard', 'reactionrole_add');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to add reaction role' });
         }
     });
 
@@ -61,7 +72,7 @@ function register(app, ctx) {
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const { messageId, emoji } = req.body;
+        const { messageId, emoji } = req.body || {};
         if (!messageId || !emoji) return res.status(400).json({ error: 'Missing messageId or emoji' });
         try {
             const result = removeReactionRole(guild.id, messageId, emoji);
@@ -69,7 +80,7 @@ function register(app, ctx) {
             res.json({ success: true });
         } catch (err) {
             logError(err, 'dashboard', 'reactionrole_remove');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to remove reaction role' });
         }
     });
 
@@ -78,11 +89,26 @@ function register(app, ctx) {
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const { channelId, content, roles } = req.body;
-        if (!channelId || !roles?.length) return res.status(400).json({ error: 'Missing channelId or roles' });
+        const { channelId, content, roles } = req.body || {};
+        if (!channelId || !Array.isArray(roles) || !roles.length) return res.status(400).json({ error: 'Missing channelId or roles' });
         try {
             const channel = guild.channels.cache.get(channelId);
             if (!channel || !channel.isTextBased()) return res.status(400).json({ error: 'Invalid text channel' });
+            // Validate every role BEFORE sending the message to Discord.
+            for (const r of roles) {
+                if (!r || !r.roleId || !r.emoji) return res.status(400).json({ error: 'Each role entry requires roleId and emoji' });
+                const role = guild.roles.cache.get(r.roleId);
+                if (!role) return res.status(400).json({ error: 'Role not found' });
+                const blocked = checkRoleAssignment({
+                    guild,
+                    actorId: req.discordUserId,
+                    role,
+                    isOwnerActor: checkOwner(req),
+                    selfAssignable: true,
+                    failClosed: true,
+                });
+                if (blocked) return res.status(403).json({ error: blocked });
+            }
             const embed = new EmbedBuilder()
                 .setColor(0x5865F2)
                 .setTitle('Reaction Roles')
@@ -93,10 +119,11 @@ function register(app, ctx) {
                 await addReactionRole(guild.id, msg.id, channelId, r.emoji, r.roleId, r.label || null);
                 try { await msg.react(r.emoji); } catch {}
             }
+            recordAuditTrail({ type: 'reactionrole', userId: getSessionUser(req), guildId: guild.id, action: 'reactionrole.message', details: { messageId: msg.id, count: roles.length } });
             res.json({ success: true, messageId: msg.id });
         } catch (err) {
             logError(err, 'dashboard', 'reactionrole_message');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to publish reaction roles' });
         }
     });
 
@@ -141,7 +168,7 @@ function register(app, ctx) {
             res.json({ options });
         } catch (err) {
             logError(err, 'dashboard', 'rolemenu_options');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to load role menu options' });
         }
     });
 
@@ -150,7 +177,7 @@ function register(app, ctx) {
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const { channelId, title } = req.body;
+        const { channelId, title } = req.body || {};
         if (!channelId) return res.status(400).json({ error: 'Missing channelId' });
         try {
             const channel = guild.channels.cache.get(channelId);
@@ -169,7 +196,7 @@ function register(app, ctx) {
             res.json({ success: true, messageId: msg.id, menu: getRoleMenus(guild.id).find(m => m.message_id === msg.id) });
         } catch (err) {
             logError(err, 'dashboard', 'rolemenu_create');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to create role menu' });
         }
     });
 
@@ -178,13 +205,20 @@ function register(app, ctx) {
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const { roleId, label, emoji, description } = req.body;
+        const { roleId, label, emoji, description } = req.body || {};
         if (!roleId) return res.status(400).json({ error: 'Missing roleId' });
         try {
             const role = guild.roles.cache.get(roleId);
             if (!role) return res.status(400).json({ error: 'Role not found' });
-            if (role.managed) return res.status(400).json({ error: 'Cannot add managed/bot roles' });
-            if (role.comparePositionTo(guild.members.me.roles.highest) >= 0) return res.status(400).json({ error: 'Role is higher than bot\'s highest role' });
+            const blocked = checkRoleAssignment({
+                guild,
+                actorId: req.discordUserId,
+                role,
+                isOwnerActor: checkOwner(req),
+                selfAssignable: true,
+                failClosed: true,
+            });
+            if (blocked) return res.status(403).json({ error: blocked });
             if (!addRoleMenuOption(guild.id, req.params.messageId, roleId, label || role.name, emoji, description)) {
                 return res.status(404).json({ error: 'Menu not found' });
             }
@@ -193,7 +227,7 @@ function register(app, ctx) {
             res.json({ success: true, options: getRoleMenuOptions(guild.id, req.params.messageId) });
         } catch (err) {
             logError(err, 'dashboard', 'rolemenu_add_option');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to add role menu option' });
         }
     });
 

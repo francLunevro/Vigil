@@ -26,18 +26,40 @@ function setDashboardClient(c, password) {
 
     // The password is an environment variable, so it only changes across a
     // restart — and persisted sessions would otherwise survive that change.
-    // A fingerprint of the password gives us a durable "the secret changed"
-    // signal: every existing session is dropped once when it differs. First
-    // boot just records the fingerprint.
+    // A salted scrypt fingerprint gives us a durable "the secret changed"
+    // signal without storing a fast-crackable unsalted hash in bot_config.
     if (!password) return;
     try {
-        const fingerprint = hashToken(password);
         const db = getDb();
         const row = db.prepare('SELECT value FROM bot_config WHERE key = ?').get('dashboard_password_fingerprint');
-        if (row && row.value && row.value !== fingerprint) {
-            db.prepare('DELETE FROM dashboard_sessions').run();
+        let matched = false;
+        let needsUpgrade = !row || !row.value;
+
+        if (row && row.value) {
+            if (row.value.startsWith('scrypt:')) {
+                const parts = row.value.split(':');
+                if (parts.length === 3 && /^[0-9a-f]+$/i.test(parts[1]) && /^[0-9a-f]+$/i.test(parts[2])) {
+                    const derived = crypto.scryptSync(String(password), Buffer.from(parts[1], 'hex'), 32);
+                    const stored = Buffer.from(parts[2], 'hex');
+                    matched = derived.length === stored.length && crypto.timingSafeEqual(derived, stored);
+                }
+            } else {
+                // Legacy unsalted SHA-256 row: verify once and upgrade to salted scrypt.
+                const legacyHash = hashToken(password);
+                const a = Buffer.from(legacyHash, 'utf8');
+                const b = Buffer.from(String(row.value), 'utf8');
+                matched = a.length === b.length && crypto.timingSafeEqual(a, b);
+                needsUpgrade = true;
+            }
+            if (!matched) {
+                db.prepare('DELETE FROM dashboard_sessions').run();
+                needsUpgrade = true;
+            }
         }
-        if (!row || row.value !== fingerprint) {
+        if (needsUpgrade) {
+            const salt = crypto.randomBytes(16);
+            const derived = crypto.scryptSync(String(password), salt, 32);
+            const fingerprint = 'scrypt:' + salt.toString('hex') + ':' + derived.toString('hex');
             db.prepare('INSERT OR REPLACE INTO bot_config (key, value) VALUES (?, ?)')
                 .run('dashboard_password_fingerprint', fingerprint);
         }
@@ -228,26 +250,30 @@ function findSessionRow(token) {
     const offered = String(token);
     const db = getDb();
 
-    // Generated tokens are base64url, never 64 hex characters, so a 64-hex
-    // value is already a stored digest (entries/revoke pass one back in).
+    // Never accept a stored 64-hex SHA-256 digest directly as a session
+    // cookie — otherwise a leaked bot.db or backup would allow pass-the-hash
+    // session hijacking. Auth must always present the raw cookie token.
     if (TOKEN_HASH_RE.test(offered)) {
-        return db.prepare('SELECT * FROM dashboard_sessions WHERE token = ?').get(offered) || null;
+        return null;
     }
 
+    const digest = sessionLookupKey(offered);
+    const byDigest = db.prepare('SELECT * FROM dashboard_sessions WHERE token = ?').get(digest);
+    if (byDigest) return byDigest;
+
+    // Legacy pre-upgrade row holding the raw base64url cookie token: upgrade
+    // in place to its SHA-256 digest on first use.
     const legacy = db.prepare('SELECT * FROM dashboard_sessions WHERE token = ?').get(offered);
     if (legacy) {
-        const digest = sessionLookupKey(offered);
         try {
             db.prepare('UPDATE dashboard_sessions SET token = ? WHERE token = ?').run(digest, offered);
         } catch (err) {
-            // A concurrent upgrade already replaced the row; the digest lookup
-            // below still finds it.
             logError(err, 'dashboard', 'session_upgrade');
         }
         return db.prepare('SELECT * FROM dashboard_sessions WHERE token = ?').get(digest) || null;
     }
 
-    return db.prepare('SELECT * FROM dashboard_sessions WHERE token = ?').get(sessionLookupKey(offered)) || null;
+    return null;
 }
 
 const sessions = {

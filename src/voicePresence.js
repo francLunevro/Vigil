@@ -285,30 +285,33 @@ async function setStatusText(guild, text) {
 
 // ──────────────────── Boot restore ────────────────────
 
+async function restoreGuildPresence(guild) {
+    if (!guild || !guild.id) return false;
+    const saved = getPresence(guild.id);
+    if (!saved || !saved.channel_id) return false;
+    const channel = guild.channels && guild.channels.cache ? guild.channels.cache.get(saved.channel_id) : null;
+    if (!channel || !isVoiceChannel(channel)) {
+        clearPresence(guild.id);
+        return false;
+    }
+    const me = getBotMember(guild);
+    if (!me) return false;
+    try {
+        await connectVoice(guild, channel);
+        await updateActivity(guild, channel, saved.status);
+        return true;
+    } catch (err) {
+        logError(err, 'voicePresence', 'restore_' + guild.id);
+        return false;
+    }
+}
+
 // After login, re-join every guild that had a saved presence so the bot
 // is back in its VC (24/7). Channels that no longer exist drop the row.
 async function restoreAllPresences(client) {
     if (!client || !client.guilds || !client.guilds.cache) return;
     for (const guild of client.guilds.cache.values()) {
-        const saved = getPresence(guild.id);
-        if (!saved || !saved.channel_id) continue;
-        const channel = guild.channels && guild.channels.cache ? guild.channels.cache.get(saved.channel_id) : null;
-        if (!channel) {
-            clearPresence(guild.id);
-            continue;
-        }
-        if (!isVoiceChannel(channel)) {
-            clearPresence(guild.id);
-            continue;
-        }
-        const me = getBotMember(guild);
-        if (!me) continue;
-        try {
-            await connectVoice(guild, channel);
-            await updateActivity(guild, channel, saved.status);
-        } catch (err) {
-            logError(err, 'voicePresence', 'restore_' + guild.id);
-        }
+        await restoreGuildPresence(guild);
     }
 }
 
@@ -419,6 +422,7 @@ module.exports = {
     setStatusText,
     updateActivity,
     clearActivity,
+    restoreGuildPresence,
     restoreAllPresences,
     handleBotVoiceUpdate,
     stopVoicePresence,
