@@ -259,6 +259,26 @@ test('manual deletion and startup orphan cleanup cascade blocks while failed del
     assert.equal(records(), 0);
 });
 
+test('guild cleanup includes retiring channels and preserves other guilds', async (t) => {
+    const local = fixture(t, { connected: false });
+    const foreign = fixture(t, { connected: false });
+    await local.run('block');
+    await foreign.run('block');
+    const db = getDb();
+    const retire = db.prepare('UPDATE temp_vc_channels SET retiring = 1, created_at = ? WHERE channel_id = ?');
+    local.channel.members.clear();
+    foreign.channel.members.clear();
+    retire.run(Date.now() - 120000, local.channel.id);
+    retire.run(Date.now() - 120000, foreign.channel.id);
+
+    await tv.cleanupGuildOrphans(local.guild);
+    const block = db.prepare('SELECT 1 FROM temp_vc_blocks WHERE channel_id = ?');
+    assert.equal(tv.getSpawnedChannel(local.channel.id), null);
+    assert.equal(block.get(local.channel.id), undefined);
+    assert.equal(tv.getSpawnedChannel(foreign.channel.id).retiring, 1);
+    assert.ok(block.get(foreign.channel.id));
+});
+
 test('a replacement channel cannot see the old VC’s blocks during its deletion grace period', async (t) => {
     const f = fixture(t, { connected: false });
     await f.run('block');

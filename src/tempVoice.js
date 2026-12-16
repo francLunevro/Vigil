@@ -242,9 +242,11 @@ function removeSpawned(channelId) {
     }
 }
 
-function getAllSpawned() {
+function getAllSpawned(guildId) {
     try {
-        return getDb().prepare('SELECT channel_id, guild_id, created_at, retiring FROM temp_vc_channels').all();
+        const db = getDb();
+        const query = 'SELECT channel_id, guild_id, created_at, retiring FROM temp_vc_channels';
+        return guildId ? db.prepare(query + ' WHERE guild_id = ?').all(guildId) : db.prepare(query).all();
     } catch (err) {
         logError(err, 'tempvoice', 'getAllSpawned');
         return [];
@@ -690,25 +692,28 @@ function handleVoiceStateUpdate(oldState, newState) {
 
 // ──────────────────── Boot cleanup ────────────────────
 
+async function cleanupSpawnedChannel(guild, row, now) {
+    try {
+        await withChannelAction(row.channel_id, async () => {
+            const channel = await findLiveChannel(guild, row.channel_id);
+            if (!channel) { removeSpawned(row.channel_id); return; }
+            // A fresh channel may still be waiting for voice-state sync.
+            if (row.created_at <= now - 60000 && channel.members?.size === 0) {
+                await deleteSpawnedChannel(channel, 'Temp voice channel empty (restart cleanup)');
+            } else if (row.retiring && channel.members?.size > 0) {
+                setRetiring(row.channel_id, false);
+            }
+        });
+    } catch (err) {
+        if (err.code !== 'TEMP_VC_BUSY') logError(err, 'tempvoice', 'orphan_delete_' + row.channel_id);
+    }
+}
+
 async function cleanupGuildOrphans(guild) {
     if (!guild || !guild.id || guild.available === false) return;
-    const rows = getSpawned(guild.id);
     const now = Date.now();
-    for (const row of rows) {
-        try {
-            await withChannelAction(row.channel_id, async () => {
-                const channel = await findLiveChannel(guild, row.channel_id);
-                if (!channel) { removeSpawned(row.channel_id); return; }
-                // A fresh channel may still be waiting for voice-state sync.
-                if (row.created_at <= now - 60000 && channel.members?.size === 0) {
-                    await deleteSpawnedChannel(channel, 'Temp voice channel empty (restart cleanup)');
-                } else if (row.retiring && channel.members?.size > 0) {
-                    setRetiring(row.channel_id, false);
-                }
-            });
-        } catch (err) {
-            if (err.code !== 'TEMP_VC_BUSY') logError(err, 'tempvoice', 'orphan_delete_' + row.channel_id);
-        }
+    for (const row of getAllSpawned(guild.id)) {
+        await cleanupSpawnedChannel(guild, row, now);
     }
     await updatePanels(guild);
 }
@@ -723,19 +728,7 @@ async function cleanupOrphans(client) {
         const guild = client.guilds.cache.get(row.guild_id);
         if (!guild) { removeSpawned(row.channel_id); continue; }
         if (guild.available === false) continue;
-        try {
-            await withChannelAction(row.channel_id, async () => {
-                const channel = await findLiveChannel(guild, row.channel_id);
-                if (!channel) { removeSpawned(row.channel_id); return; }
-                if (row.created_at <= now - 60000 && channel.members?.size === 0) {
-                    await deleteSpawnedChannel(channel, 'Temp voice channel empty (restart cleanup)');
-                } else if (row.retiring && channel.members?.size > 0) {
-                    setRetiring(row.channel_id, false);
-                }
-            });
-        } catch (err) {
-            if (err.code !== 'TEMP_VC_BUSY') logError(err, 'tempvoice', 'orphan_delete_' + row.channel_id);
-        }
+        await cleanupSpawnedChannel(guild, row, now);
     }
     // Refresh the persistent messages once so existing panels gain new buttons.
     const panels = getDb().prepare('SELECT DISTINCT guild_id FROM temp_vc_panels').all();
