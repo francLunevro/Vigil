@@ -13,9 +13,14 @@ let db;
 function getDb() {
     if (!db) {
         db = new Database(DB_PATH);
-        db.pragma('journal_mode = WAL');   // Better concurrent read performance
-        db.pragma('foreign_keys = ON');
-        initSchema();
+        try {
+            db.pragma('journal_mode = WAL');   // Better concurrent read performance
+            db.pragma('foreign_keys = ON');
+            initSchema();
+        } catch (err) {
+            closeDb();
+            throw err;
+        }
     }
     return db;
 }
@@ -779,8 +784,10 @@ function initSchema() {
     for (const migration of MIGRATIONS) {
         if (appliedMigrations.has(migration.name)) continue;
         try {
-            db.transaction(() => migration.run(db))();
-            db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(migration.name, Date.now());
+            db.transaction(() => {
+                migration.run(db);
+                db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(migration.name, Date.now());
+            })();
             console.log('[DB] Applied migration ' + migration.name);
         } catch (err) {
             console.error('[DB] FATAL: migration ' + migration.name + ' failed: ' + err.message);
@@ -1347,11 +1354,7 @@ function purgeGuildData(guildId) {
         deleted += d.prepare('DELETE FROM temp_vc_blocks WHERE channel_id IN (SELECT channel_id FROM temp_vc_channels WHERE guild_id = ?)').run(gid).changes;
 
         for (const table of GUILD_SCOPED_TABLES) {
-            try {
-                deleted += d.prepare('DELETE FROM ' + table + ' WHERE guild_id = ?').run(gid).changes;
-            } catch (err) {
-                logError(err, 'db', 'purgeGuildData/' + table);
-            }
+            deleted += d.prepare('DELETE FROM ' + table + ' WHERE guild_id = ?').run(gid).changes;
         }
     });
     tx();
@@ -1368,14 +1371,10 @@ function purgeUserData(userId, guildId = null) {
     let deleted = 0;
 
     const del = (table, col) => {
-        try {
-            if (gid) {
-                deleted += d.prepare(`DELETE FROM ${table} WHERE ${col} = ? AND guild_id = ?`).run(uid, gid).changes;
-            } else {
-                deleted += d.prepare(`DELETE FROM ${table} WHERE ${col} = ?`).run(uid).changes;
-            }
-        } catch (err) {
-            logError(err, 'db', 'purgeUserData/' + table);
+        if (gid) {
+            deleted += d.prepare(`DELETE FROM ${table} WHERE ${col} = ? AND guild_id = ?`).run(uid, gid).changes;
+        } else {
+            deleted += d.prepare(`DELETE FROM ${table} WHERE ${col} = ?`).run(uid).changes;
         }
     };
 
@@ -1385,13 +1384,17 @@ function purgeUserData(userId, guildId = null) {
         del('command_usage', 'user_id');
         del('command_cooldowns', 'user_id');
         del('warnings', 'user_id');
-        del('staff_notes', 'user_id');
+        del('staff_notes', 'target_user_id');
         del('reports', 'reporter_id');
         del('reports', 'target_id');
         del('ban_appeals', 'user_id');
         del('temp_roles', 'user_id');
-        del('invite_uses', 'user_id');
-        del('ticket_ratings', 'user_id');
+        del('invite_uses', 'joiner_id');
+        del('invite_uses', 'inviter_id');
+        const ticketScope = gid ? ' AND guild_id = ?' : '';
+        const ticketParams = gid ? [uid, gid] : [uid];
+        deleted += d.prepare(`DELETE FROM ticket_ratings WHERE ticket_id IN (SELECT id FROM tickets WHERE creator_id = ?${ticketScope})`)
+            .run(...ticketParams).changes;
         if (gid) {
             deleted += d.prepare('DELETE FROM ticket_messages WHERE author_id = ? AND ticket_id IN (SELECT id FROM tickets WHERE guild_id = ?)').run(uid, gid).changes;
             deleted += d.prepare('DELETE FROM poll_votes WHERE user_id = ? AND message_id IN (SELECT message_id FROM polls WHERE guild_id = ?)').run(uid, gid).changes;

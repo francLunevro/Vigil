@@ -233,6 +233,27 @@ test('retention TTL prunes old message_log, guildDelete purges guild, and DSAR e
     assert.equal(purgeUserData('u-empty').deleted, 0);
 });
 
+test('scoped erasure uses the persisted identifiers for notes, invites and ticket ratings', () => {
+    const db = getDb();
+    for (const guild of ['erase-local', 'erase-foreign']) {
+        db.prepare('INSERT INTO staff_notes (id, guild_id, target_user_id, author_id, author_tag, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(guild, guild, 'erase-subject', 'staff', 'staff', 'note', 1);
+        const invite = db.prepare('INSERT INTO invite_uses (guild_id, code, inviter_id, joiner_id, joined_at) VALUES (?, ?, ?, ?, ?)');
+        invite.run(guild, 'code', 'erase-subject', 'other', 1);
+        invite.run(guild, 'code', 'other', 'erase-subject', 1);
+        db.prepare('INSERT INTO tickets (id, guild_id, ticket_number, channel_id, creator_id, creator_tag, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(guild, guild, 1, 'channel', 'erase-subject', 'subject', 1);
+        db.prepare('INSERT INTO ticket_ratings (ticket_id, guild_id, rating, submitted_at) VALUES (?, ?, ?, ?)')
+            .run(guild, guild, 5, 1);
+    }
+
+    assert.deepEqual(purgeUserData('erase-subject', 'erase-local'), { deleted: 4 });
+    for (const [table, count] of [['staff_notes', 1], ['invite_uses', 2], ['ticket_ratings', 1]]) {
+        const remaining = db.prepare(`SELECT guild_id FROM ${table} WHERE guild_id IN ('erase-local', 'erase-foreign')`).pluck().all();
+        assert.deepEqual(remaining, Array(count).fill('erase-foreign'));
+    }
+});
+
 test('/reminders list and cancel reply ephemerally', async () => {
     const r = addReminder('u-rem', 'c1', 'take meds', 60000);
     const replies = [];
@@ -351,4 +372,21 @@ test('API tokens reject malformed expiry strings, enforce guildIds scoping, allo
     assert.equal(logsRes.status, 200);
     const audit = getDb().prepare("SELECT * FROM audit_trail WHERE action = 'api.read_logs' AND guild_id = 'guild-1'").all();
     assert.ok(audit.length >= 1, 'read:logs access must be recorded in audit_trail');
+});
+
+test('malformed API token guild scopes never grant access to all servers', async () => {
+    const scopes = ['read:servers'];
+    for (const guildIds of [[], [''], [true], 'guild-1']) {
+        assert.match(apiTokens.createApiToken({ name: 'invalid scope', scopes, guildIds }).error, /guildIds/);
+    }
+    const scoped = apiTokens.createApiToken({ name: 'scoped', scopes, guildIds: ['guild-1'] });
+    const update = getDb().prepare('UPDATE api_tokens SET guild_ids = ? WHERE id = ?');
+    const auth = { Authorization: 'Bearer ' + scoped.token };
+    for (const value of ['[]', 'invalid JSON', '{"guild":"guild-1"}', '["guild-1",true]']) {
+        update.run(value, scoped.entry.id);
+        const list = await call('/api/v1/servers', 'GET', auth);
+        assert.equal(list.status, 200);
+        assert.deepEqual(list.body.servers, []);
+        assert.equal((await call('/api/v1/servers/guild-1', 'GET', auth)).status, 403);
+    }
 });

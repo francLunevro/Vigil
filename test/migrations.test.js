@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const Database = require('better-sqlite3');
 
 // Isolate BEFORE requiring db — DB_PATH is computed at module load.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'migrations-test-'));
@@ -29,6 +30,10 @@ test('fresh database: every migration is applied and recorded', () => {
     assert.ok(applied.includes('0001_guild_config_prefix'));
     assert.ok(applied.includes('0030_activity_counts_last_seen'));
     assert.ok(applied.includes('0042_guild_config_mod_dm'));
+    assert.ok(applied.includes('0045_temp_vc_moderation'));
+    assert.ok(applied.includes('0046_api_token_guild_scope'));
+    assert.ok(columns('temp_vc_channels').includes('retiring'));
+    assert.ok(columns('api_tokens').includes('guild_ids'));
 
     // Spot-check the columns the migrations own
     assert.ok(columns('guild_config').includes('prefix'));
@@ -87,6 +92,37 @@ test('upgrade path: mod-dm column is added to a database that predates it', () =
     const kept = db2.prepare("SELECT prefix, mod_dm_config FROM guild_config WHERE guild_id = 'upgrade1'").get();
     assert.strictEqual(kept.prefix, '!');
     assert.strictEqual(kept.mod_dm_config, '{}');
+});
+
+test('0046 rolls back on a ledger failure and preserves pre-existing tokens when retried', () => {
+    const db = getDb();
+    db.exec('ALTER TABLE api_tokens DROP COLUMN guild_ids');
+    db.prepare("DELETE FROM schema_migrations WHERE name = '0046_api_token_guild_scope'").run();
+    db.prepare('INSERT INTO api_tokens (name, token_hash, scopes, created_at) VALUES (?, ?, ?, ?)')
+        .run('Legacy token', 'fixture-digest', '["read:servers"]', 123);
+    db.exec(`CREATE TRIGGER reject_0046 BEFORE INSERT ON schema_migrations
+        WHEN NEW.name = '0046_api_token_guild_scope'
+        BEGIN SELECT RAISE(ABORT, 'fixture ledger failure'); END`);
+    closeDb();
+
+    assert.throws(() => getDb(), /fixture ledger failure/);
+    assert.throws(() => getDb(), /fixture ledger failure/);
+    const raw = new Database(path.join(tmp, 'bot.db'));
+    try {
+        assert.ok(!raw.pragma('table_info(api_tokens)').some(col => col.name === 'guild_ids'));
+        raw.exec('DROP TRIGGER reject_0046');
+    } finally {
+        raw.close();
+    }
+
+    const upgraded = getDb();
+    const token = upgraded.prepare("SELECT token_hash, scopes, guild_ids FROM api_tokens WHERE name = 'Legacy token'").get();
+    assert.deepStrictEqual(token, { token_hash: 'fixture-digest', scopes: '["read:servers"]', guild_ids: null });
+    const record = () => getDb().prepare("SELECT applied_at FROM schema_migrations WHERE name = '0046_api_token_guild_scope'").all();
+    const applied = record();
+    assert.strictEqual(applied.length, 1);
+    closeDb();
+    assert.deepStrictEqual(record(), applied);
 });
 
 test('legacy database: missing schema_migrations rows self-heal via column checks', () => {

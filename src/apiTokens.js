@@ -44,16 +44,21 @@ function digestMatches(storedHex, computedHex) {
     return crypto.timingSafeEqual(a, b);
 }
 
+function isGuildIdList(value) {
+    return Array.isArray(value) && value.length > 0 && value.every(id => typeof id === 'string' && id.trim());
+}
+
 function mapToken(row) {
     let scopes = [];
     try { scopes = JSON.parse(row.scopes || '[]'); } catch { scopes = []; }
     if (!Array.isArray(scopes)) scopes = [];
     let guildIds = null;
-    if (row.guild_ids) {
+    if (row.guild_ids !== null) {
+        guildIds = [];
         try {
             const parsed = JSON.parse(row.guild_ids);
-            if (Array.isArray(parsed) && parsed.length > 0) guildIds = parsed.map(String);
-        } catch { guildIds = null; }
+            if (isGuildIdList(parsed)) guildIds = parsed;
+        } catch { /* Invalid stored scopes grant no guild access. */ }
     }
     return {
         id: row.id,
@@ -91,9 +96,8 @@ function createApiToken({ name, scopes, expiresInDays, guildIds } = {}) {
 
     let cleanGuildIds = null;
     if (guildIds !== undefined && guildIds !== null) {
-        if (!Array.isArray(guildIds)) return { error: 'guildIds must be an array of server IDs.' };
-        const filtered = [...new Set(guildIds.map((g) => String(g || '').trim()).filter(Boolean))];
-        if (filtered.length > 0) cleanGuildIds = filtered;
+        if (!isGuildIdList(guildIds)) return { error: 'guildIds must be a non-empty array of server IDs.' };
+        cleanGuildIds = [...new Set(guildIds.map(id => id.trim()))];
     }
 
     const token = TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
@@ -155,12 +159,9 @@ function hasScope(token, scope) {
     return token.scopes.includes(scope) || token.scopes.includes('admin:all');
 }
 
-// Optional per-guild restriction: null/empty means all guilds (backward-compatible),
-// while an explicit guildIds list restricts the token to only those servers.
+// SQL NULL preserves unscoped legacy tokens. An invalid stored list grants no guild access.
 function tokenAllowsGuild(token, guildId) {
-    if (!token) return false;
-    if (!Array.isArray(token.guildIds) || token.guildIds.length === 0) return true;
-    return token.guildIds.includes(String(guildId));
+    return Boolean(token && (token.guildIds === null || token.guildIds?.includes(String(guildId))));
 }
 
 // A token with no usable scope would 403 on every route — say so up front.
