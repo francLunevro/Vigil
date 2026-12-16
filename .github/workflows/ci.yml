@@ -2,8 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main, vigil-development]
+    branches: [main, vigil-development, remediation/public-release-hardening]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -19,10 +22,12 @@ jobs:
         node: [22, 24, 26]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -38,10 +43,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -55,18 +62,20 @@ jobs:
       - name: Verify dashboard data-args attributes
         run: node scripts/verify-data-args.mjs
 
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit locked dependencies
+        run: npm audit --audit-level=high
 
   build:
     name: Build React dashboard
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -78,3 +87,19 @@ jobs:
       # here instead of in production, where the bot would serve a stale build.
       - name: Build dashboard
         run: npm run build:web
+
+      - name: Build release image
+        run: docker build --platform linux/amd64 --tag vigil:ci .
+
+      - name: Smoke-test image without network or credentials
+        run: >-
+          docker run --rm --network none --entrypoint node vigil:ci -e
+          'const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          assert.notEqual(process.getuid(), 0);
+          fs.accessSync("/app/data/uploads", fs.constants.W_OK);
+          assert.match(fs.readFileSync("/app/web/dist/index.html", "utf8"), /\/assets\/[^"]+\.js/);
+          const db = require("better-sqlite3")(":memory:");
+          assert.equal(db.prepare("SELECT 1 AS ready").get().ready, 1);
+          db.close();
+          require("sharp");'

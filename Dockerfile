@@ -1,14 +1,14 @@
 # ── Build stage: compile the React dashboard to static assets ──
 # The UI is prebuilt so the runtime stage needs no bundler, no vite, and no
 # react — production stays a single Node process, exactly as before.
-FROM node:24-slim AS webbuild
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS webbuild
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-COPY . .
+COPY web/ ./web/
 RUN npm run build:web
 
-FROM node:24-slim
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 WORKDIR /app
 
@@ -18,12 +18,13 @@ COPY package*.json ./
 # so this image needs no build toolchain.)
 RUN npm ci --omit=dev
 
-COPY . .
+COPY index.js ./
+COPY src/ ./src/
 
 # Drop in the UI built above (excluded from the prod install by --omit=dev).
 COPY --from=webbuild /app/web/dist ./web/dist
 
-RUN chown -R node:node /app
+RUN mkdir -p /app/data/uploads && chown -R node:node /app
 USER node
 
 ENV NODE_ENV=production
