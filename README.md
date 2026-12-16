@@ -7,8 +7,8 @@
 Moderation with case files · 18 kinds of logging · tickets with transcripts · temp roles · a small API for your own tools · and a dashboard that runs in a browser tab.
 
 [![CI](https://github.com/francLunevro/Vigil-the-only-needed-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/francLunevro/Vigil-the-only-needed-bot/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-550%20passing-3fb950)](#the-tests)
-[![Node](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Tests](https://img.shields.io/badge/tests-798%20passing-3fb950)](#the-tests)
+[![Node](https://img.shields.io/badge/Node.js-22.13%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![discord.js](https://img.shields.io/badge/discord.js-v14-5865F2?logo=discord.js&logoColor=white)](https://discord.js.org)
 [![License](https://img.shields.io/badge/license-Community%20Source-5865F2)](LICENSE)
 
@@ -29,7 +29,7 @@ Two things I'd want to know up front:
 - **Every command works both ways.** Slash and prefix (`;` by default). Same code underneath, same cooldowns, same permissions. The prefix side isn't a second-class citizen.
 - **I tell you what's broken.** There's a whole section at the [bottom](#things-that-are-still-broken) listing the bugs and half-finished bits, including the ones that are my fault. Read it before you promise your community a feature.
 
-If you just want the numbers: 76 commands (23 of them public), 18 categories of logging, 57 tables in one file, 537 tests, and a hosting bill around a dollar a month.
+Vigil has 77 slash command definitions, 24 without a Discord default member-permission restriction, and 18 logging categories. The database has 58 application tables, and the test suite has 798 tests.
 
 Jump to: [Look at it](#look-at-it) · [What you get](#what-you-actually-get) · [The dashboard](#the-dashboard) · [The API](#the-api) · [Setup](#getting-it-running) · [Config](#configuration) · [Data](#where-the-data-lives) · [How it's built](#how-its-built) · [Tests](#the-tests) · [Security](#security) · [Deploy](#deploying) · [Cost](#what-it-costs) · [When it breaks](#when-something-goes-wrong) · [**Things that are broken**](#things-that-are-still-broken) · [License](#license)
 
@@ -40,9 +40,6 @@ Jump to: [Look at it](#look-at-it) · [What you get](#what-you-actually-get) · 
 The dashboard. This is what you get after you log in — live connection, uptime, servers, memory, growth:
 
 <p align="center"><img src="docs/screenshots/overview.png" alt="The Vigil dashboard Overview page: live stat cards for connection, uptime, servers, memory, and member growth, under a grouped navigation" width="960"></p>
-
-A log entry in Discord. Real one, not a mockup:
-
 
 And what it costs me. This is my actual Railway page, four days into a billing cycle:
 
@@ -146,7 +143,7 @@ Instead of one "trusted" role that can do everything, Vigil grants one command t
 
 Grants are per server, stored in the database, and cached for thirty seconds. So revoking takes effect about immediately, and the bot isn't querying for every command. The owner can always do everything. There is no half-admin role quietly doing too much.
 
-One thing changed recently and it surprised people, so here it is plainly. Discord refuses to *show* commands you don't have permission for, and until this release nothing told Discord which permission each command needed — so `/kick`, `/ban` and `/automod` were sitting in every member's command list. They're now split into two tiers: moderation needs **Moderate Members**, server config needs **Manage Server**, and everything's registered per-guild only.
+Discord uses default member permissions to decide which commands to show. Moderation commands require **Moderate Members**, and server configuration commands require **Manage Server**. Vigil defines both groups for server use and registers the definitions globally and, when configured, in a test guild.
 
 The catch: Discord enforces that field itself. So if you grant someone `/kick` with `/perm`, they *also* need the Discord **Moderate Members** permission to use the slash version. The prefix version doesn't care — Discord has no say over prefixes — so `;kick` still works on the grant alone. The list of which command sits in which tier is in `src/commandPolicy.js`, and a test fails if a new command isn't classified.
 
@@ -357,33 +354,35 @@ curl -H "Authorization: Bearer nlux_…" https://your-dashboard.example/api/v1/s
 | Endpoint | Scope | Gives you |
 |---|---|---|
 | `GET /api/v1/me` | any valid token | The token's name, scopes and expiry — useful for checking auth |
-| `GET /api/v1/servers` | `read:servers` | Every server, with member and boost counts |
+| `GET /api/v1/servers` | `read:servers` | Servers covered by the token, with member and boost counts |
 | `GET /api/v1/servers/:id` | `read:servers` | One server's summary |
 | `GET /api/v1/servers/:id/stats` | `read:stats` | Growth and usage stats for one server |
 | `GET /api/v1/servers/:id/logs` | `read:logs` | Stored message-log rows. `?limit=` caps at 200, and content is truncated at 500 characters — it's a log feed, not an archive |
 
 Scopes: `read:servers`, `read:stats`, `read:logs`, `admin:all`. There's also `write:webhooks`, which is stored but reserved — nothing serves it yet, and a token that only holds it gets told exactly that instead of a confusing 403 on every route. Tokens sit behind the same `api` rate-limit bucket as the dashboard, and the response shapes are a contract: additive changes only.
 
-Two more endpoints, both unauthenticated by design. `GET /health` runs a real database query and reports the Discord client's readiness — `ok`, `degraded` while the gateway reconnects (still a 200: a blip shouldn't get the container restarted), or `error` with a 503 when the database cannot answer. The Docker image uses it as a healthcheck. `GET /metrics` returns Prometheus text — memory, CPU, uptime, guild and user counts, command totals. They're for scrapers. They don't leak secrets, but they do confirm the bot is running, so don't put this somewhere you'd hate a port scanner to find.
+The token creation API accepts an optional `guildIds` list. An omitted or null list allows access to all guilds covered by the token's scopes, including for tokens created before migration 0046. Use an explicit list for integrations that only need specific servers. Treat `read:logs` as privileged because it can return stored message content across the token's guilds.
+
+`GET /health` is unauthenticated. It checks SQLite and reports Discord readiness, returning 200 with `degraded` during a gateway reconnect or 503 if the database cannot answer. The Docker image uses it for its health check. `GET /metrics` returns Prometheus text. Set `METRICS_TOKEN` to require bearer authentication, or restrict access to the endpoint at the network boundary.
 
 ---
 
 ## Getting it running
 
-You need three things: Node 22 or newer (22, 24 and 26 all run in CI, `.nvmrc` pins 24), a bot token from the [Discord Developer Portal](https://discord.com/developers/applications), and the bot invited with the `applications.commands` scope.
+Use Node 22.13 or newer. The CI matrix targets Node 22, 24 and 26, and `.nvmrc` selects Node 24 for local development. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and install it in your server with the `bot` and `applications.commands` scopes.
 
 ```bash
 git clone https://github.com/francLunevro/Vigil-the-only-needed-bot.git
 cd Vigil-the-only-needed-bot
-npm install
+npm ci
 cp .env.example .env      # fill in BOT_TOKEN, OWNER_ID, DASHBOARD_PASSWORD
 npm run build:web         # optional, builds the dashboard the bot serves at /
 npm start
 ```
 
-Then run **`/deploy`** once in your server to register the slash commands. You'll run it again whenever an update adds commands, and if commands ever seem to vanish, that's why.
+Vigil registers commands when the gateway is ready. Set `GUILD_ID` for immediate registration in one test server alongside global registration. Use `/deploy` to retry registration.
 
-Turn on the privileged intents in the portal (Bot → Privileged Gateway Intents). Message Content for prefix commands and filtering, Server Members for joins and member stats, Presence for the presence features, Voice States for voice events, and Scheduled Events, Guild Moderation and Guild Expressions for their handlers. Boot will warn you about anything that's missing.
+Under **Bot → Privileged Gateway Intents**, enable **Message Content**, **Server Members** and **Presence**. The bot requests voice states, scheduled events, moderation and expressions through its gateway configuration.
 
 First boot does this: create the schema, run any pending migrations, import pre-SQLite JSON files if you have them, sweep old data, register commands, start the dashboard.
 
@@ -407,7 +406,7 @@ Everything lives in environment variables. Copy `.env.example` and fill in the t
 |---|---|
 | `GUILD_ID` | Your server's ID, so commands register instantly instead of taking up to an hour to propagate globally |
 | `DASHBOARD_URL` | The public URL of your dashboard, used by `/dashboard`. On Railway, `RAILWAY_PUBLIC_DOMAIN` is picked up automatically |
-| `DATA_DIR` | Where your data lives. **Leave this unset and your next redeploy wipes everything.** Point it at a mounted volume |
+| `DATA_DIR` | SQLite and backups. Defaults to `./data`. Put it on a mounted volume if your host replaces the application filesystem on deploy |
 
 **Optional**
 
@@ -421,8 +420,13 @@ Everything lives in environment variables. Copy `.env.example` and fill in the t
 | `BRAND_NAME` | — | Text in the dashboard footer |
 | `UPLOADS_DIR` | `./uploads` | Where uploaded background images go |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
-| `MESSAGE_LOG_PRUNE_MS` | internal | How often the searchable message log gets pruned per guild. It's throttled rather than checked on every deleted message, so it can overshoot slightly under a burst |
-| `TRUST_PROXY` | auto | Whether to believe `X-Forwarded-For`. Unset means "only from local or private peers" — same-host nginx, Docker, Railway, Discloud. `1` means always (put this behind Cloudflare). `0` means never, which is the strictest and what you want on a bare VPS |
+| `MESSAGE_LOG_PRUNE_MS` | `300000` | Interval for enforcing the per-guild message count cap |
+| `MESSAGE_LOG_RETENTION_DAYS` | `30` | Age limit for stored message logs |
+| `KEEP_DATA_ON_GUILD_LEAVE` | `0` | Set to `1` to retain guild-scoped rows after departure |
+| `TRUST_PROXY` | loopback only | Use `0` for direct access. For a separate proxy, set its explicit IP addresses or narrow CIDRs and have it replace forwarding headers |
+| `METRICS_TOKEN` | unset | Bearer token required by `/metrics` when configured |
+| `DASHBOARD_STAFF_CAPABILITIES` | unset | Optional JSON object keyed by Discord user ID with `records:read` and/or `records:write`. Existing guild grants are still required |
+| `RAILWAY_PUBLIC_DOMAIN` | Railway-provided | Fallback hostname for the `/dashboard` URL |
 
 **Gone.** Vigil is SQLite-only now. `CONFIG_PATH`, `REMINDERS_PATH` and `LOG_CHANNEL_ID` do nothing; if you have old pre-SQLite JSON files, they're imported into the database on first boot.
 
@@ -430,9 +434,9 @@ Everything lives in environment variables. Copy `.env.example` and fill in the t
 
 ## Where the data lives
 
-One SQLite file. `bot.db`, inside `DATA_DIR`, through `better-sqlite3`. Configs, warnings, cases, ticket transcripts, logs, stats, reminders, giveaways, temp roles, dashboard sessions, the audit trail — 57 tables and 47 indexes in one file you can copy, email to yourself, or drop on a USB stick. No database server to install, nothing to keep alive.
+Vigil stores application state in `DATA_DIR/bot.db` through `better-sqlite3`. A fresh database has 58 application tables and 48 named indexes. The SQLite database uses WAL mode. Use the backup operation to snapshot a running instance, and keep the database and its backups private.
 
-Schema changes are versioned migrations. There are 41 of them, tracked in `schema_migrations`, each running once in order inside a transaction. If one fails, the boot stops and tells you. I'd much rather that than a silent `try/catch ALTER` that limps along until "no such column" shows up three days later during a raid. Old databases self-heal through the same path.
+The 46 versioned migrations run on open. Each schema change and its ledger entry in `schema_migrations` commit in the same transaction. Migration 0045 adds temporary voice moderation state. Migration 0046 adds optional API-token guild scope. Existing tokens stay unscoped until revoked and replaced.
 
 ### The database doesn't grow forever
 
@@ -443,6 +447,7 @@ Retention runs daily and once at boot:
 | `command_usage` | 180 days |
 | `activity_counts` | rows inactive for 180 days get dropped |
 | `ticket_messages` | 365 days after a ticket closes — and since transcripts are snapshotted at close, the record survives anyway |
+| `message_log` | 30 days by default, with a separate 1,000-row cap per server |
 
 Everything else is capped when it's written: error logs keep the newest 500, the searchable message log keeps 1,000 per server, the bot activity feed keeps the last 10,000, growth snapshots stop at 90 days. Invite stats are never pruned. All of those prunes sort by timestamp *and* id, because a burst of events sharing a single millisecond used to make them delete the wrong end of the table.
 
@@ -450,7 +455,7 @@ Everything else is capped when it's written: error logs keep the newest 500, the
 
 Dashboard → System → Backups. Make one (it uses SQLite's `VACUUM INTO`, so it's safe while the bot is running), verify it, download it, delete it. Take one before every update. It takes ten seconds and it has saved me exactly once, which is once more than I needed it to.
 
-The same screen does a full export and import of every table, if you're moving hosts or want a copy somewhere else.
+The same screen supports an application export and import. Use the SQLite backup for full-instance recovery. See the [privacy guide](PRIVACY.md) for the current scope of data erasure.
 
 ---
 
@@ -471,9 +476,9 @@ Idles around 80–120 MB with a few hundred members. People ask why there's no R
 ```
 index.js                  Boot: client, intents, event wiring, graceful shutdown
 src/
-├── db.js                 Schema (57 tables), 41 migrations, retention, backups
+├── db.js                 SQLite schema, migrations, retention, backups and erasure
 ├── data.js               Where DATA_DIR points
-├── deploy.js             All 76 slash command definitions, plus registration
+├── deploy.js             Slash command definitions and registration
 ├── commandPipeline.js    The one execution path: cooldown, guard, handler, tracking
 ├── commandPolicy.js      Which Discord permission each command needs
 ├── prefixAdapter.js      Turns a prefix message into an interaction
@@ -481,7 +486,7 @@ src/
 ├── constants.js          Log categories, labels, emojis, channel types, fun-command content
 ├── config.js             Per-guild config and embed-colour normalisation
 ├── permissions.js        /perm grants, cached for 30 seconds
-├── apiTokens.js          API tokens: hashing, scopes, expiry, last-used
+├── apiTokens.js          API token hashing, scopes, guild restrictions and expiry
 ├── modGuard.js           The role-hierarchy check everything shares
 ├── automod.js            The five rules
 ├── regexGuard.js         Where user-supplied regexes are made safe
@@ -497,7 +502,8 @@ src/
 ├── reactionRoles.js      Emoji reaction roles
 ├── roleMenus.js          Dropdown role menus
 ├── customCommands.js     Custom commands and autoresponders
-├── tempVoice.js          Join-to-create channels
+├── tempVoice.js          Join-to-create channel lifecycle
+├── tempVoiceModeration.js  Owner actions and channel-lifetime blocks
 ├── voicePresence.js      /vc, through @discordjs/voice
 ├── serverStats.js        Live counter channels
 ├── giveaways.js          The giveaway loop and winner picking
@@ -574,8 +580,7 @@ web/
     ├── motion.jsx      Theme sweep, ambient light, pointer effects
     ├── styles.css      The only stylesheet, written by hand
     ├── components/     Shell, command palette, toasts, UI bits, background canvas
-    └── screens/        38 files: the 34 screens, the per-server view and its tabs,
-                        and the placeholder that nothing reaches any more
+    └── screens/        Dashboard routes and per-server tools
 ```
 
 ### Why it's shaped like this
@@ -594,7 +599,7 @@ web/
 
 **Shutdown is graceful.** Loops stop, new connections are refused, in-flight dashboard requests get up to ten seconds to finish, the gateway is destroyed, the database closes, and the process exits clean. `/shutdown` takes the same path as SIGTERM, and a second signal joins the first instead of closing the database twice. That matters more than it sounds.
 
-**Sessions and rate limits live in SQLite**, not in a process variable. A restart doesn't sign everyone out, and someone who just got rate-limited can't win a fresh budget by catching a deploy. The catch is that replicas now need to share a filesystem — or you put the database somewhere shared. For one process, which is what this is, it's strictly better.
+**Sessions and rate limits live in SQLite**, not in a process variable. A restart doesn't sign everyone out, and someone who just got rate-limited can't win a fresh budget by catching a deploy. Run a single instance per database so in-memory state and scheduled jobs have one owner.
 
 ### The bug that almost killed the project
 
@@ -604,7 +609,7 @@ Worth telling, because it explains a lot of how this is written. Early on, one e
 
 ## The tests
 
-537 tests across 47 files, run with `node --test`, plus ESLint and two frontend checkers, on every push. CI runs the suite on **Node 22, 24 and 26**.
+The suite ran 798 tests across 71 test files. CI uses Node 22, 24 and 26 for tests. It also runs ESLint, the legacy dashboard data-argument check, the dependency audit, the React production build and a Linux container smoke test.
 
 The infrastructure is tested properly. Schema and migrations, the command pipeline, the permission model, the deploy schema, session handling, tenant scoping, rate limits, token security, the public API, the audit trail, the interaction router, the background loops and their failure paths. `deploy-log-categories.test.js` exists purely to make sure `/log` can never again offer a different set of categories than the dispatcher, and `commandPolicy.test.js` fails if a command isn't assigned a permission tier. `dashboard-frontend.test.js` actually executes the old frontend's module graph in jsdom and asserts the boot finishes without throwing.
 
@@ -616,26 +621,7 @@ node scripts/verify-data-args.mjs     # every data-fn / data-args resolves to so
 node scripts/analyze-modules.mjs      # the frontend module graph, cycles included
 ```
 
-**The coverage number, without spin.** 53.5% of lines, 71.8% of branches, 55.7% of functions — and that average hides a lot. Shared infrastructure is covered hard; the command handlers and most of the dashboard route groups aren't.
-
-| Area | Lines |
-|---|---|
-| `constants.js`, `commandPolicy.js`, `modGuard.js`, `dashboard.js`, the backend's `index.js`, `commands/registry.js` | 100% |
-| `deploy.js`, `reports.js`, `roleMenus.js`, `banAppeals.js`, `regexGuard.js`, `apiTokens.js` | 97–99% |
-| `tempRoles.js`, `customCommands.js`, `permissions.js`, `raidMode.js` | 95–97% |
-| `12-public-api.js`, `02-auth.js` | 94–96% |
-| `commandPipeline.js`, `logError.js` | 94% |
-| `interactions/` (buttons, modals, selects) | 86–99% |
-| `automod.js`, `logging.js`, `dashboard-backend/core.js` | 88–90% |
-| `db.js` | 81% |
-| `serverStats.js`, `tempVoice.js`, `giveaways.js`, `voicePresence.js`, `config.js`, `prefixAdapter.js` | 75–87% |
-| `helpers.js`, `warnings.js`, `modCases.js`, `scheduledPosts.js` | 48–60% |
-| Dashboard route groups: 06-engagement 52%, 05-moderation 49%, 10-insights 48%, 11-ops 47%, 04-servers 43%, 08-automod 30%, 07-voice 25%, 09-tickets 22% | 22–52% |
-| `src/commands/*` — the command handlers themselves | 4–69%, most under 20% |
-| The old frontend, `src/dashboard/parts/*` | 6–85% |
-| The React app in `web/` | not measured at all |
-
-So: refactoring the pipeline, the permission model, the deploy schema, the API or the database layer is well guarded. Writing a new command handler, or touching a dashboard route group, or anything in the React app — that's mostly on you. I know where the gap is and I'd rather you know too.
+The release-candidate coverage run measured **63.05% of lines, 72.09% of branches and 64.56% of functions** across loaded files. The suite tests the backend and the legacy dashboard's module boot in jsdom. The production build compiles the React app.
 
 **And the honest caveat:** nothing here clicks a browser for you. There's no end-to-end test that logs into the dashboard, clicks a button and checks what happened. Green CI means nothing obviously broke. It does not mean the new thing works in your browser — I've shipped bugs that only showed up in production. After an update, spend two minutes clicking around. That's the real test.
 
@@ -657,11 +643,11 @@ Sensitive dashboard actions land in the audit trail. SQL is parameterised throug
 
 A few things worth knowing before you point a public domain at it:
 
-- **There's no Redis, and the database is the whole state.** Sessions and rate-limit windows are in the same file as your logs. One process, fine. If you ever want multiple replicas, they'll need a shared filesystem or a shared database.
-- **Privileged intents are a ceiling.** Prefix commands need Message Content and the presence features need Guild Presences. Both are privileged: past 100 servers Discord wants you verified, past 2,500 you have to shard. Need more room? Use slash commands and switch the presence features off.
+- **Run one instance per database.** Sessions and rate-limit windows live in SQLite. Background jobs and in-memory state also assume one running process.
+- **Privileged intents.** Prefix commands need Message Content and the presence features need Guild Presences. Both are privileged: past 100 servers Discord wants you verified, past 2,500 you have to shard. Need more room? Use slash commands and switch the presence features off.
 - **The dashboard password is full owner power.** Bulk import, backups, API tokens, everything. Anyone who isn't you should get a `/dashaccess` token scoped to specific servers instead.
 - **`DATA_DIR` is the entire product.** No replication, no external store. Those backups are your recovery plan, so keep that volume private and keep it alive.
-- **`/health` and `/metrics` are open on purpose.** Containers and scrapers need them. They don't expose secrets, but they do tell a scanner the bot exists.
+- **Health and metrics.** Publish the dashboard through HTTPS. Restrict access to metrics or set `METRICS_TOKEN` for your scraper.
 
 There's a [SECURITY.md](SECURITY.md) with the threat model, what's in scope, and how to report something privately. Please don't open a public issue for a vulnerability.
 
@@ -673,16 +659,22 @@ Plain Node plus one folder that survives. Any host with both will do.
 
 ### Railway
 
-Where mine runs. New project, deploy from the GitHub repo, then set `BOT_TOKEN`, `OWNER_ID`, `DASHBOARD_PASSWORD`, `GUILD_ID` and `DATA_DIR=/data`. Add a volume mounted at `/data` — that's what makes your data survive a redeploy — and generate a domain in Settings → Networking. `DASHBOARD_URL` derives itself from `RAILWAY_PUBLIC_DOMAIN`.
+Where mine runs. New project, deploy from the GitHub repo, then set `BOT_TOKEN`, `OWNER_ID`, `DASHBOARD_PASSWORD`, `DATA_DIR=/data` and `UPLOADS_DIR=/data/uploads`. Set `GUILD_ID` if you have a test guild. Add a volume mounted at `/data` — that's what makes your data survive a redeploy — and generate a domain in Settings → Networking. Vigil uses `RAILWAY_PUBLIC_DOMAIN` if you leave `DASHBOARD_URL` unset. Set `TRUST_PROXY` only for proxy peers you can identify and trust to overwrite forwarding headers.
 
 ### Docker
 
 It builds in two stages: the first installs everything and runs `npm run build:web`, the second installs with `npm ci --omit=dev`, runs as the non-root `node` user, and declares a healthcheck against `/health`. The React dashboard comes baked in, so this image serves it at `/` immediately.
 
 ```bash
-docker build -t vigil .
-docker run -p 3000:3000 --env-file .env -v /host/data:/data -e DATA_DIR=/data vigil
+docker build --platform linux/amd64 -t vigil:local .
+docker run --name vigil --env-file .env -p 127.0.0.1:3000:3000 \
+  --mount source=vigil-data,target=/app/data \
+  -e DATA_DIR=/app/data -e UPLOADS_DIR=/app/data/uploads vigil:local
 ```
+
+The named volume preserves SQLite, backups and uploaded images. The host port above assumes `PORT=3000` inside the container. For remote access, terminate HTTPS at a reverse proxy and configure `TRUST_PROXY` for the address Vigil actually sees from that proxy. Make bind mounts writable by the image’s non-root user if you use them in place of the named volume.
+
+For a release build, check out the exact release commit in a clean directory and use `npm ci` or the digest-pinned Dockerfile. The shipped lockfile, base image and target platform determine what gets installed. Record the resulting image digest when you publish an image.
 
 ### Anywhere else
 
@@ -727,7 +719,7 @@ On a VPS you already own, it's $0 — it fits next to whatever else is running t
 
 **A dashboard page says "Failed to load."** Open **System → Errors** — that's the bot's own console, and the real API error is in it. You can also point it at a Discord channel so failures find you.
 
-**It won't boot, and the error mentions SQLite.** `better-sqlite3` is native and compiles per Node version. Run `npm install` on the target machine. CI covers 22/24/26, and `.nvmrc` pins 24.
+**It won't boot, and the error mentions SQLite.** `better-sqlite3` is native and compiles per Node version. Run `npm ci` on the target machine. CI covers 22/24/26, and `.nvmrc` selects 24.
 
 **It won't boot, and the error mentions a migration.** Something real went wrong — a locked file, a full disk, a corrupt page. It fails loudly on purpose. Fix the cause and start it again; migrations re-run cleanly.
 
@@ -739,7 +731,7 @@ On a VPS you already own, it's $0 — it fits next to whatever else is running t
 - The unban worker reads Discord's current ban. An absent ban completes the job. If an unban may already have been sent and a ban remains, or the ban identity differs, Vigil leaves it in place for staff to review. New temporary bans carry a unique marker in the Discord ban reason. Older temporary bans are matched by their original reason.
 - Check the affected channel, DM, or ban before repeating an uncertain action manually. Restoring an older database snapshot or downgrading to a version that ignores dispatch states can replay work. Keep workers stopped during recovery until outstanding actions have been reviewed.
 
-**How do I update?** `git pull`, `npm install`, `npm run build:web` (that build is what `/` serves now), restart, and `/deploy` if commands changed. Take a backup first; it's ten seconds. Migrations apply themselves on boot.
+**How do I update?** Make and verify a backup. Check out the desired release, run `npm ci` and `npm run build:web`, then restart. Migrations and slash registration run at boot. Use `/deploy` to retry registration.
 
 ---
 
