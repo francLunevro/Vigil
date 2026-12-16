@@ -101,7 +101,7 @@ async function executeBan(interaction) {
         .setTimestamp();
 
     const confirm = new ButtonBuilder()
-        .setCustomId('cb_' + interaction.user.id + '_' + target.id + (deleteSeconds > 0 ? '_clear' : ''))
+        .setCustomId('cb_' + interaction.user.id + '_' + target.id + (deleteSeconds > 0 ? '_' + deleteSeconds : ''))
         .setLabel('Confirm Ban')
         .setStyle(ButtonStyle.Danger)
         .setEmoji('\u2705');
@@ -340,6 +340,12 @@ async function executeWarn(interaction) {
     const target = interaction.options.getUser('user');
     const reason = interaction.options.getString('reason');
     const guild = interaction.guild;
+
+    const targetMember = guild.members?.fetch ? await guild.members.fetch(target.id).catch(() => null) : null;
+    const blocked = hierarchyBlock(interaction, targetMember);
+    if (blocked) {
+        return interaction.reply({ content: '\u26A0\uFE0F ' + blocked, ephemeral: true });
+    }
 
     // If reason is provided, execute immediately (backward compat)
     if (reason) {

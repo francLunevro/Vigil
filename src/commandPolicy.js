@@ -48,6 +48,13 @@ const ADMIN_COMMANDS = new Set([
     'invites', 'say', 'embed', 'track', 'poll', 'announce', 'logs',
 ]);
 
+// Commands strictly restricted to the bot owner (OWNER_ID). They can never be
+// delegated via `/perm grant`, and runtime guards reject DB grants for them.
+const OWNER_ONLY_COMMANDS = new Set([
+    'deploy', 'botavatar', 'botname', 'presence', 'embedconfig',
+    'shutdown', 'perm', 'dashaccess', 'dashboard', 'server_leave',
+]);
+
 // Every command needs a guild — cooldowns and config are per-guild, and the
 // pipeline reads `interaction.guild.id` before it does anything else, which
 // throws in a DM. Registering them as guild-only keeps them out of DMs.
@@ -72,6 +79,7 @@ function applyCommandPolicy(def) {
 module.exports = {
     MODERATION_COMMANDS,
     ADMIN_COMMANDS,
+    OWNER_ONLY_COMMANDS,
     GUILD_ONLY,
     permissionFor,
     applyCommandPolicy,

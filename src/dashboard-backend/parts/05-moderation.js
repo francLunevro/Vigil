@@ -178,17 +178,18 @@ function register(app, ctx) {
         try {
             const sessionUser = getSessionUser(req);
             const result = await tempRoles.grantTempRole({
-                guild, role, userId: String(userId), durationMs: Number(durationMs), grantedBy: sessionUser,
+                guild, role, userId: String(userId), durationMs: Number(durationMs), grantedBy: sessionUser, actorId: req.discordUserId || undefined,
             });
             if (result.error) return res.status(400).json({ error: result.error });
             const { createCase } = require('../../modCases');
             createCase(guild.id, String(userId), sessionUser, 'Dashboard', 'temprole',
                 (role ? role.name : roleId) + ' until ' + new Date(result.entry.expiresAt).toISOString() +
                 (reason ? ' — ' + sanitizeForDB(reason).slice(0, 500) : ''));
+            recordAuditTrail({ type: 'mod', userId: sessionUser, guildId: guild.id, action: 'temprole.grant', details: { userId: String(userId), roleId: String(roleId), durationMs: Number(durationMs) } });
             res.json({ success: true, entry: result.entry, extended: result.extended });
         } catch (err) {
             logError(err, 'dashboard', 'temp_role_grant');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to grant temporary role' });
         }
     });
 
@@ -201,14 +202,16 @@ function register(app, ctx) {
         const { userId, roleId } = req.body || {};
         if (!userId || !roleId) return res.status(400).json({ error: 'Missing userId or roleId' });
         try {
+            const sessionUser = getSessionUser(req);
             const result = await tempRoles.revokeTempRole({
-                guild, userId: String(userId), roleId: String(roleId), reason: 'Removed from dashboard by ' + getSessionUser(req),
+                guild, userId: String(userId), roleId: String(roleId), reason: 'Removed from dashboard by ' + sessionUser, actorId: req.discordUserId || undefined,
             });
             if (result.error) return res.status(400).json({ error: result.error });
+            recordAuditTrail({ type: 'mod', userId: sessionUser, guildId: guild.id, action: 'temprole.revoke', details: { userId: String(userId), roleId: String(roleId) } });
             res.json({ success: true });
         } catch (err) {
             logError(err, 'dashboard', 'temp_role_revoke');
-            res.status(500).json({ error: err.message });
+            res.status(500).json({ error: 'Failed to revoke temporary role' });
         }
     });
 

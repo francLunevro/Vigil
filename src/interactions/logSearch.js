@@ -12,6 +12,7 @@
 
 const { logError } = require('../logError');
 const { getSession, destroySession, renderSearchPage } = require('../logSearch');
+const { hasCommandAccess } = require('../commands/_guard');
 
 const EXPIRED = '⌛ That log search has expired. Run `/logs search` again to start a new one.';
 
@@ -29,6 +30,15 @@ async function handleLogSearchButton(interaction, parts) {
         }
 
         const guildId = interaction.guild ? interaction.guild.id : undefined;
+        if (!hasCommandAccess(guildId, 'logs', interaction.user.id)) {
+            destroySession(sessionId);
+            return interaction.update({
+                content: '❌ You no longer have permission to view `/logs search` results.',
+                embeds: [],
+                components: [],
+            });
+        }
+
         const session = getSession(sessionId, { userId: interaction.user.id, guildId });
         if (!session) {
             return interaction.update({ content: EXPIRED, embeds: [], components: [] });

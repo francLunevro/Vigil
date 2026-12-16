@@ -32,130 +32,192 @@
 
 const MAX_REGEX_LENGTH = 200;
 
-// Is the token at position i an UNBOUNDED quantifier? `*`, `+` and `{n,}`
-// are; `?` and `{n,m}` are not (they're ambiguity markers for the group
-// scanner instead, since `(a?)+`-style empty-match loops are equally fatal).
-function isUnboundedQuant(p, i) {
+// Parse a regex quantifier starting at index i. Returns null if pattern[i]
+// is not a quantifier, or `{ end, unbounded, max }` where `end` is the index
+// immediately after the quantifier (including an optional lazy `?` modifier).
+function readQuantifier(p, i) {
+    if (i >= p.length) return null;
     const c = p[i];
-    if (c === '*' || c === '+') return true;
-    if (c === '{') {
+    let end = i + 1;
+    let unbounded = false;
+    let max = 1;
+    if (c === '*' || c === '+') {
+        unbounded = true;
+        max = Infinity;
+    } else if (c === '?') {
+        unbounded = false;
+        max = 1;
+    } else if (c === '{') {
         const close = p.indexOf('}', i);
-        if (close === -1) return false;
+        if (close === -1) return null;
         const body = p.slice(i + 1, close);
-        if (!/^\d+(,\d*)?$/.test(body)) return false; // literal `{...}`, not a quantifier
-        if (body.includes(',')) return body.split(',')[1] === ''; // {n,} → unbounded
-        return false;
+        if (!/^\d+(,\d*)?$/.test(body)) return null;
+        end = close + 1;
+        if (body.includes(',')) {
+            const [, hi] = body.split(',');
+            if (hi === '') {
+                unbounded = true;
+                max = Infinity;
+            } else {
+                max = Number.parseInt(hi, 10);
+            }
+        } else {
+            max = Number.parseInt(body, 10);
+        }
+    } else {
+        return null;
     }
-    return false;
+    // Optional non-greedy / lazy modifier (e.g. `+?`, `{1,50}?`)
+    if (p[end] === '?') end++;
+    return { end, unbounded, max };
 }
 
-// Any quantifier at all (`*`, `+`, `?`, `{...}`) marks a group body as
-// ambiguous — see the empty-match case above.
-function isAnyQuant(p, i) {
-    const c = p[i];
-    if (c === '*' || c === '+' || c === '?') return true;
-    if (c === '{') {
-        const close = p.indexOf('}', i);
-        if (close === -1) return false;
-        return /^\d+(,\d*)?$/.test(p.slice(i + 1, close));
-    }
-    return false;
-}
-
-// Static scan. Returns true if the pattern has catastrophic-backtracking
-// SHAPE (nested unbounded quantification, or an unbounded quantifier over
-// a group containing quantifiers/alternation). Purely lexical — never
-// executes the pattern.
+// Static scan. Returns true if the pattern has a catastrophic-backtracking
+// SHAPE:
+//   - Backreferences (`\1`–`\9`, `\k<...>`)
+//   - Unbounded OR bounded (>1) quantifier over an ambiguous group body
+//     (catches `(a+)+`, `(a+){1,50}`, `(a|aa){30}`, `(a?){40}a{40}`, `((a+)b){2}`)
+//   - Adjacent/consecutive unbounded quantifiers with no separating literal
+//     (catches `a+a+`, `.*.*`, `\w+\w+`)
+//   - Four or more unbounded quantifiers within a single branch
+//     (catches polynomial `.*a.*a.*a.*a` chains while allowing `\b\w+@\w+\.\w+\b`)
+// Purely lexical — never executes the pattern.
 function hasBacktrackingShape(pattern) {
-    // Per open group: does its body contain a quantifier or alternation?
-    const stack = [];
-    // Info about the group closed most recently, so a quantifier that
-    // immediately follows `)` can be applied to it.
-    let lastGroup = null;
+    // Frame stack: root frame at index 0, plus one frame per open `(`.
+    const stack = [{ ambiguous: false, adjacentUnbounded: 0, branchUnbounded: 0 }];
 
     let i = 0;
     while (i < pattern.length) {
+        const frame = stack[stack.length - 1];
         const c = pattern[i];
 
-        if (c === '\\') { i += 2; lastGroup = null; continue; } // escaped char: literal
+        if (c === '\\') {
+            const next = pattern[i + 1];
+            // Reject numeric (`\1`–`\9`) and named (`\k<...>`) backreferences:
+            // they enable exponential backtracking without nested quantifiers.
+            if (next && ((next >= '1' && next <= '9') || next === 'k')) {
+                return true;
+            }
+            const atomEnd = i + 2;
+            const q = readQuantifier(pattern, atomEnd);
+            if (q) {
+                frame.ambiguous = true;
+                if (q.unbounded) {
+                    frame.adjacentUnbounded++;
+                    frame.branchUnbounded++;
+                    if (frame.adjacentUnbounded >= 2 || frame.branchUnbounded >= 4) return true;
+                } else {
+                    frame.adjacentUnbounded = 0;
+                }
+                i = q.end;
+            } else {
+                frame.adjacentUnbounded = 0;
+                i = atomEnd;
+            }
+            continue;
+        }
 
         if (c === '[') {
-            // Char class — skip to the unescaped `]`. A quantifier after the
-            // class is handled by the normal loop (lastGroup is null, so it
-            // correctly just marks the enclosing group ambiguous).
+            // Character class — skip to the unescaped `]`.
             i++;
             while (i < pattern.length && pattern[i] !== ']') {
                 if (pattern[i] === '\\') i++;
                 i++;
             }
-            i++; // past `]`
-            lastGroup = null;
+            const atomEnd = Math.min(i + 1, pattern.length);
+            const q = readQuantifier(pattern, atomEnd);
+            if (q) {
+                frame.ambiguous = true;
+                if (q.unbounded) {
+                    frame.adjacentUnbounded++;
+                    frame.branchUnbounded++;
+                    if (frame.adjacentUnbounded >= 2 || frame.branchUnbounded >= 4) return true;
+                } else {
+                    frame.adjacentUnbounded = 0;
+                }
+                i = q.end;
+            } else {
+                frame.adjacentUnbounded = 0;
+                i = atomEnd;
+            }
             continue;
         }
 
         if (c === '(') {
-            stack.push({ ambiguous: false });
+            stack.push({ ambiguous: false, adjacentUnbounded: 0, branchUnbounded: 0 });
             i++;
-            // `(?:` `(?=` `(?!` `(?<=` `(?<!` — consume the group-kind marker
-            // so it isn't mistaken for a quantifier on the empty group.
+            // `(?:` `(?=` `(?!` `(?<=` `(?<!` `(?<name>`
             if (pattern[i] === '?') {
                 i++;
-                if (pattern[i] === '<') i++;
-                if (pattern[i] === '=' || pattern[i] === '!' || pattern[i] === ':') i++;
+                if (pattern[i] === '<') {
+                    i++;
+                    if (pattern[i] === '=' || pattern[i] === '!') {
+                        i++;
+                    } else {
+                        // Named capture group `(?<name>...)`
+                        const gt = pattern.indexOf('>', i);
+                        if (gt !== -1) i = gt + 1;
+                    }
+                } else if (pattern[i] === '=' || pattern[i] === '!' || pattern[i] === ':') {
+                    i++;
+                }
             }
-            lastGroup = null;
             continue;
         }
 
         if (c === ')') {
-            const g = stack.pop();
-            if (isUnboundedQuant(pattern, i + 1)) {
-                // Unbounded quantifier over this group: fatal if the body is
-                // ambiguous (nested quantifier or alternation).
-                if (g && g.ambiguous) return true;
-                if (stack.length) stack[stack.length - 1].ambiguous = true;
-                i++; // consume the quantifier here so the loop-top check can't double-apply it
-            } else if (g && g.ambiguous && stack.length) {
-                // Closed without a quantifier, but the body was ambiguous —
-                // e.g. the inner group of `((a+)b)+`. That ambiguity must
-                // propagate to the enclosing group, or an outer unbounded
-                // loop over it would slip through unnoticed.
-                stack[stack.length - 1].ambiguous = true;
+            const g = stack.length > 1 ? stack.pop() : { ambiguous: false, adjacentUnbounded: 0, branchUnbounded: 0 };
+            const parent = stack[stack.length - 1];
+            const q = readQuantifier(pattern, i + 1);
+            if (q) {
+                // Any quantifier with upper bound > 1 (unbounded OR bounded like `{1,50}` / `{30}`)
+                // over a group whose body is ambiguous produces exponential backtracking.
+                if (g.ambiguous && (q.unbounded || q.max > 1)) return true;
+                parent.ambiguous = true;
+                if (q.unbounded) {
+                    parent.adjacentUnbounded++;
+                    parent.branchUnbounded++;
+                    if (parent.adjacentUnbounded >= 2 || parent.branchUnbounded >= 4) return true;
+                } else {
+                    parent.adjacentUnbounded = 0;
+                }
+                i = q.end;
+            } else {
+                if (g.ambiguous) parent.ambiguous = true;
+                if (g.branchUnbounded > 0) {
+                    parent.branchUnbounded += g.branchUnbounded;
+                    if (parent.branchUnbounded >= 4) return true;
+                }
+                parent.adjacentUnbounded = g.adjacentUnbounded;
+                i++;
             }
-            lastGroup = g;
-            i++;
             continue;
         }
 
         if (c === '|') {
-            if (stack.length) stack[stack.length - 1].ambiguous = true;
-            lastGroup = null;
+            frame.ambiguous = true;
+            frame.adjacentUnbounded = 0;
+            frame.branchUnbounded = 0;
             i++;
             continue;
         }
 
-        if (isUnboundedQuant(pattern, i)) {
-            // Quantifier straight after a closed group (non-`)` paths can't
-            // produce this; kept for safety) or over the enclosing group's
-            // latest atom — either way the enclosing group becomes ambiguous.
-            if (lastGroup && lastGroup.ambiguous) return true;
-            if (stack.length) stack[stack.length - 1].ambiguous = true;
+        // Plain atom (literal char or `.` or anchor).
+        const q = readQuantifier(pattern, i + 1);
+        if (q) {
+            frame.ambiguous = true;
+            if (q.unbounded) {
+                frame.adjacentUnbounded++;
+                frame.branchUnbounded++;
+                if (frame.adjacentUnbounded >= 2 || frame.branchUnbounded >= 4) return true;
+            } else {
+                frame.adjacentUnbounded = 0;
+            }
+            i = q.end;
+        } else {
+            frame.adjacentUnbounded = 0;
             i++;
-            continue;
         }
-
-        if (isAnyQuant(pattern, i)) {
-            // Bounded/optional quantifier: doesn't make the enclosing group
-            // catastrophic on its own, but marks it ambiguous for an outer
-            // unbounded quantifier (catches `(a?)+`, `(a{0,2})*`).
-            if (stack.length) stack[stack.length - 1].ambiguous = true;
-            i++;
-            continue;
-        }
-
-        // Plain atom.
-        lastGroup = null;
-        i++;
     }
     return false;
 }
@@ -176,7 +238,7 @@ function regexIssue(pattern) {
         return 'Not a valid regular expression: ' + (err.message || 'syntax error');
     }
     if (hasBacktrackingShape(pattern)) {
-        return 'Pattern has a catastrophic-backtracking shape (nested unbounded quantifiers, or an unbounded quantifier over a group containing quantifiers or alternation). Simplify it — e.g. write `foo|bar` instead of `(foo|bar)+`.';
+        return 'Pattern has a catastrophic-backtracking shape (backreferences, nested or repeated quantifiers over ambiguous groups, or consecutive unbounded quantifiers). Simplify it — e.g. write `foo|bar` instead of `(foo|bar)+`.';
     }
     return null;
 }

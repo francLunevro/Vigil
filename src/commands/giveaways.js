@@ -25,6 +25,9 @@ async function cmdStart(interaction) {
     if (colorRaw && !parseHexColor(colorRaw)) {
         return interaction.reply({ content: '⚠️ Invalid color! Use a hex like `#ff5500`.', ephemeral: true });
     }
+    if (imageUrl && !/^https:\/\//i.test(imageUrl.trim())) {
+        return interaction.reply({ content: '⚠️ Image URL must start with `https://`.', ephemeral: true });
+    }
     if (requiredRole && bannedRole && requiredRole.id === bannedRole.id) {
         return interaction.reply({ content: '⚠️ A role cannot be both required and banned.', ephemeral: true });
     }
@@ -41,7 +44,7 @@ async function cmdStart(interaction) {
         requiredRoleIds: requiredRole ? [requiredRole.id] : [],
         bannedRoleIds: bannedRole ? [bannedRole.id] : [],
         color: colorRaw || null,
-        imageUrl: imageUrl || null,
+        imageUrl: imageUrl ? imageUrl.trim() : null,
     });
 
     try {
@@ -54,22 +57,24 @@ async function cmdStart(interaction) {
         });
     } catch (err) {
         logError(err, 'giveaways', 'start:' + g.id);
-        cancelGiveaway(g.id);
+        cancelGiveaway(g.id, interaction.guild.id);
         return interaction.reply({ content: '❌ Failed to post the giveaway: ' + err.message, ephemeral: true });
     }
 }
 
-// end / reroll / cancel accept a giveaway ID, a message ID, or a message link.
-function resolveRef(raw) {
-    return getGiveawayByMessageRef((raw || '').trim());
+// end / reroll / cancel accept a giveaway ID, a message ID, or a message link,
+// strictly scoped to the invoking server so another guild's giveaway cannot be targeted.
+function resolveRef(raw, guildId) {
+    return getGiveawayByMessageRef((raw || '').trim(), guildId);
 }
 
 async function cmdEnd(interaction) {
     const ref = interaction.options.getString('id') || '';
-    const g = resolveRef(ref);
+    const guildId = interaction.guild.id;
+    const g = resolveRef(ref, guildId);
     if (!g) return interaction.reply({ content: '⚠️ Giveaway not found. Use the ID from `/giveaway list` or paste the giveaway message link.', ephemeral: true });
     try {
-        const res = await endGiveaway(g.id);
+        const res = await endGiveaway(g.id, { guildId });
         if (res.error) return interaction.reply({ content: '⚠️ ' + res.error, ephemeral: true });
         return interaction.reply({
             content: '✅ Giveaway ended.' + (res.winners.length ? ' Winners: ' + res.winners.map(w => '<@' + w + '>').join(', ') : ' No one entered.'),
@@ -83,10 +88,11 @@ async function cmdEnd(interaction) {
 
 async function cmdReroll(interaction) {
     const ref = interaction.options.getString('id') || '';
-    const g = resolveRef(ref);
+    const guildId = interaction.guild.id;
+    const g = resolveRef(ref, guildId);
     if (!g) return interaction.reply({ content: '⚠️ Giveaway not found. Use the ID from `/giveaway list` or paste the giveaway message link.', ephemeral: true });
     try {
-        const res = await rerollGiveaway(g.id);
+        const res = await rerollGiveaway(g.id, { guildId });
         if (res.error) return interaction.reply({ content: '⚠️ ' + res.error, ephemeral: true });
         return interaction.reply({
             content: '✅ Rerolled!' + (res.winners.length ? ' New winners: ' + res.winners.map(w => '<@' + w + '>').join(', ') : ' Still no entrants.'),
@@ -100,9 +106,10 @@ async function cmdReroll(interaction) {
 
 async function cmdCancel(interaction) {
     const ref = interaction.options.getString('id') || '';
-    const g = resolveRef(ref);
+    const guildId = interaction.guild.id;
+    const g = resolveRef(ref, guildId);
     if (!g) return interaction.reply({ content: '⚠️ Giveaway not found. Use the ID from `/giveaway list` or paste the giveaway message link.', ephemeral: true });
-    const res = cancelGiveaway(g.id);
+    const res = cancelGiveaway(g.id, guildId);
     if (res.error) return interaction.reply({ content: '⚠️ ' + res.error, ephemeral: true });
     return interaction.reply({ content: '🛑 Giveaway cancelled.', ephemeral: true });
 }

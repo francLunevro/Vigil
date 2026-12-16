@@ -79,14 +79,13 @@ function resolveRole(id, message) {
 function resolveChannel(id, message) {
     const fromGuild = message.guild?.channels?.cache?.get(id);
     if (fromGuild) return fromGuild;
-    const fromClient = message.client?.channels?.cache?.get(id);
-    if (fromClient) return fromClient;
     return {
         id,
         name: id,
         toString: () => '<#' + id + '>',
         isTextBased: () => true,
-        send: async () => { throw new Error('That channel could not be found (check the #mention or ID).'); },
+        send: async () => { throw new Error('That channel could not be found in this server (check the #mention or ID).'); },
+        setRateLimitPerUser: async () => { throw new Error('That channel could not be found in this server.'); },
     };
 }
 
@@ -348,9 +347,11 @@ function buildInteraction(message, commandName, values, sub) {
 
     const interaction = {
         commandName,
+        isPrefix: true,
         createdTimestamp: message.createdTimestamp || Date.now(),
         user: normalizeUser(message.author),
         member: message.member,
+        memberPermissions: message.member?.permissions || null,
         guild: message.guild,
         channel: message.channel || null,
         channelId: message.channelId,

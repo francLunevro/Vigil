@@ -1,7 +1,13 @@
 const { makeEmbed } = require('../embeds');
 const { logError } = require('../logError');
+const { isOwner } = require('../helpers');
+
+function denyNonOwner(interaction) {
+    return interaction.reply({ content: '\u274C Only the bot owner can use this command.', ephemeral: true });
+}
 
 async function executeDashboard(interaction) {
+    if (!isOwner(interaction.user.id)) return denyNonOwner(interaction);
     // Support both Railway's auto-domain and generic DASHBOARD_URL
     const dashUrl = process.env.DASHBOARD_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : null);
 
@@ -18,6 +24,7 @@ async function executeDashboard(interaction) {
 }
 
 async function executeDashAccess(interaction) {
+    if (!isOwner(interaction.user.id)) return denyNonOwner(interaction);
     const sub = interaction.options.getSubcommand();
     const { addDashUser, removeDashUser, getDashUsers } = require('../dashboard');
 
@@ -38,6 +45,15 @@ async function executeDashAccess(interaction) {
             dmSent = true;
         } catch (err) {
             logError(err, 'commands', 'dashaccess DM to ' + user.id);
+        }
+        // Prefix invocations reply publicly in the channel (no ephemeral flag),
+        // so never print a raw access token there when DMs fail.
+        if (!dmSent && interaction.isPrefix) {
+            removeDashUser(user.id);
+            return interaction.reply({
+                content: '\u26A0\uFE0F Could not DM <@' + user.id + '>, so access was not finalized in a public channel. Run `/dashaccess add` as a slash command to receive the token privately.',
+                ephemeral: true,
+            });
         }
         const embed = makeEmbed({
             color: 'Green',
@@ -85,6 +101,7 @@ async function executeDashAccess(interaction) {
 }
 
 async function executeServerLeave(interaction) {
+    if (!isOwner(interaction.user.id)) return denyNonOwner(interaction);
     const guildId = interaction.options.getString('server_id');
     if (!guildId) return interaction.reply({ content: '\u26A0\uFE0F Please provide a server ID.', ephemeral: true });
 
@@ -108,6 +125,7 @@ async function executeServerLeave(interaction) {
 }
 
 async function executeShutdown(interaction) {
+    if (!isOwner(interaction.user.id)) return denyNonOwner(interaction);
     const embed = makeEmbed({
         color: 'Red',
         title: '\uD83D\uDCA4 Shutting Down',

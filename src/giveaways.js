@@ -80,24 +80,31 @@ function createGiveaway({ guildId, channelId, prize, durationMs, winners = 1, ho
     return getGiveaway(id);
 }
 
-function getGiveaway(id) {
+function getGiveaway(id, guildId) {
     if (!id) return null;
+    if (guildId) {
+        return getDb().prepare('SELECT * FROM giveaways WHERE id = ? AND guild_id = ?').get(id, guildId) || null;
+    }
     return getDb().prepare('SELECT * FROM giveaways WHERE id = ?').get(id);
 }
 
 // Resolve a giveaway from a message ID or Discord message link.
-function getGiveawayByMessageRef(ref) {
+// When `guildId` is provided, only giveaways belonging to that guild match.
+function getGiveawayByMessageRef(ref, guildId) {
     if (!ref) return null;
     const s = String(ref).trim();
     // Message link: https://discord.com/channels/<guild>/<channel>/<message>
-    const linkMatch = s.match(/channels\/\d+\/\d+\/(\d+)/);
-    const msgId = linkMatch ? linkMatch[1] : (s.startsWith('gw_') ? null : s);
-    if (s.startsWith('gw_')) return getGiveaway(s);
+    const linkMatch = s.match(/channels\/(\d+)\/\d+\/(\d+)/);
+    if (guildId && linkMatch && linkMatch[1] !== guildId) return null;
+    const msgId = linkMatch ? linkMatch[2] : (s.startsWith('gw_') ? null : s);
+    if (s.startsWith('gw_')) return getGiveaway(s, guildId);
     if (msgId && /^\d+$/.test(msgId)) {
-        const row = getDb().prepare('SELECT * FROM giveaways WHERE message_id = ? ORDER BY created_at DESC LIMIT 1').get(msgId);
+        const row = guildId
+            ? getDb().prepare('SELECT * FROM giveaways WHERE message_id = ? AND guild_id = ? ORDER BY created_at DESC LIMIT 1').get(msgId, guildId)
+            : getDb().prepare('SELECT * FROM giveaways WHERE message_id = ? ORDER BY created_at DESC LIMIT 1').get(msgId);
         return row || null;
     }
-    return getGiveaway(s);
+    return getGiveaway(s, guildId);
 }
 
 function listGiveaways(guildId, limit = 20) {
@@ -108,12 +115,12 @@ function getActiveGiveaways() {
     return getDb().prepare("SELECT * FROM giveaways WHERE status = 'active'").all();
 }
 
-function cancelGiveaway(id) {
-    const g = getGiveaway(id);
+function cancelGiveaway(id, guildId) {
+    const g = getGiveaway(id, guildId);
     if (!g) return { error: 'Giveaway not found' };
     if (g.status !== 'active') return { error: 'Giveaway is already ' + g.status };
     getDb().prepare("UPDATE giveaways SET status = 'cancelled', ended_at = ? WHERE id = ? AND guild_id = ? AND status = 'active'").run(Date.now(), id, g.guild_id);
-    return { success: true, giveaway: getGiveaway(id) };
+    return { success: true, giveaway: getGiveaway(id, guildId) };
 }
 
 // ── Winner picking + eligibility ──
@@ -253,7 +260,8 @@ async function postGiveaway(channel, g) {
 // Ends a giveaway: picks winners from reactions (role-filtered), persists the
 // result, edits the embed and announces winners.
 async function endGiveaway(id, opts = {}) {
-    const g = getGiveaway(id);
+    const guildId = typeof opts === 'string' ? opts : opts.guildId;
+    const g = getGiveaway(id, guildId);
     if (!g) return { error: 'Giveaway not found' };
     if (g.status !== 'active') return { error: 'Giveaway is already ' + g.status };
 
@@ -281,7 +289,7 @@ async function endGiveaway(id, opts = {}) {
         return { error: 'Giveaway is already ended' };
     }
 
-    const ended = getGiveaway(id);
+    const ended = getGiveaway(id, guildId);
     if (message && opts.announce !== false) {
         try {
             await message.edit({ embeds: [buildEndedEmbed(ended, winnerIds)] }).catch((err) => logError(err, 'giveaways', 'announce_edit'));
@@ -293,8 +301,9 @@ async function endGiveaway(id, opts = {}) {
 }
 
 // Picks NEW winners for an ended giveaway (previous winners excluded).
-async function rerollGiveaway(id) {
-    const g = getGiveaway(id);
+async function rerollGiveaway(id, opts = {}) {
+    const guildId = typeof opts === 'string' ? opts : opts.guildId;
+    const g = getGiveaway(id, guildId);
     if (!g) return { error: 'Giveaway not found' };
     if (g.status !== 'ended') return { error: 'Only ended giveaways can be rerolled' };
 
@@ -320,7 +329,7 @@ async function rerollGiveaway(id) {
         .run(newWinners.join(','), Date.now(), id, g.guild_id, g.winner_ids);
     if (!result.changes) return { error: 'Giveaway changed during reroll' };
 
-    const updated = getGiveaway(id);
+    const updated = getGiveaway(id, guildId);
     if (message) {
         try {
             await message.edit({ embeds: [buildEndedEmbed(updated, newWinners)] }).catch((err) => logError(err, 'giveaways', 'reroll_edit'));

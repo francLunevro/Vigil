@@ -45,6 +45,14 @@ function revokePermission(guildId, command, userId) {
     invalidatePermissionCache(guildId);
 }
 
+function revokeAllPermissions(guildId, userId) {
+    const db = getDb();
+    const res = db.prepare('DELETE FROM permissions WHERE guild_id = ? AND user_id = ?')
+        .run(guildId, userId);
+    invalidatePermissionCache(guildId);
+    return res.changes;
+}
+
 function hasPermission(guildId, command, userId) {
     const commands = getCachedPermissions(guildId);
     const users = commands.get(command);
@@ -69,6 +77,7 @@ function getAllPermissions(guildId) {
 module.exports = {
     grantPermission,
     revokePermission,
+    revokeAllPermissions,
     hasPermission,
     getGrantedUsers,
     getAllPermissions,

@@ -15,6 +15,7 @@
 const { PermissionFlagsBits } = require('discord.js');
 const { isOwner, parseDuration, formatDuration } = require('./helpers');
 const { hasPermission } = require('./permissions');
+const { OWNER_ONLY_COMMANDS } = require('./commandPolicy');
 const { runCommand } = require('./commandPipeline');
 const { buildPrefixInteraction, buildGateShim } = require('./prefixAdapter');
 const { commandRegistry } = require('./commands/registry');
@@ -22,6 +23,10 @@ const { logError } = require('./logError');
 
 function checkOwnerOrPerm(message, commandName) {
     if (isOwner(message.author.id)) return true;
+    if (OWNER_ONLY_COMMANDS.has(commandName)) {
+        message.reply('❌ Only the bot owner can use this command.');
+        return false;
+    }
     if (hasPermission(message.guild.id, commandName, message.author.id)) return true;
     message.reply('❌ You don\'t have permission to use this command.');
     return false;
@@ -93,6 +98,7 @@ handlers.giveaway = async (message) => {
         if (!ms) return message.reply('⚠️ Invalid duration! Use e.g. `1h`, `30m`, `2d`, `1h30m`.');
         if (ms < 15000) return message.reply('⚠️ Minimum giveaway duration is 15 seconds.');
         if (flags.color && !gw.parseHexColor(flags.color)) return message.reply('⚠️ Invalid color! Use a hex like `#ff5500`.');
+        if (flags.img && !/^https:\/\//i.test(flags.img.trim())) return message.reply('⚠️ Image URL must start with `https://`.');
         const requiredRoleId = parseRoleMentionId(flags.role);
         const bannedRoleId = parseRoleMentionId(flags.ban);
         if (flags.role && !requiredRoleId) return message.reply('⚠️ Could not parse `--role` — use an @mention or a role ID.');
@@ -105,13 +111,13 @@ handlers.giveaway = async (message) => {
             requiredRoleIds: requiredRoleId ? [requiredRoleId] : [],
             bannedRoleIds: bannedRoleId ? [bannedRoleId] : [],
             color: flags.color || null,
-            imageUrl: flags.img || null,
+            imageUrl: flags.img ? flags.img.trim() : null,
         });
         try {
             await gw.postGiveaway(message.channel, g);
             return message.reply('✅ Giveaway started! ID: `' + g.id + '` — ends in ' + formatDuration(ms));
         } catch (err) {
-            gw.cancelGiveaway(g.id);
+            gw.cancelGiveaway(g.id, gid);
             return message.reply('❌ Failed: ' + err.message);
         }
     }
@@ -119,10 +125,12 @@ handlers.giveaway = async (message) => {
     if (sub === 'end' || sub === 'reroll' || sub === 'cancel') {
         const ref = message.args[1];
         if (!ref) return message.reply('⚠️ Usage: `' + message.prefix + 'giveaway ' + sub + ' <id|message-link>`');
-        const g = gw.getGiveawayByMessageRef(ref);
+        const g = gw.getGiveawayByMessageRef(ref, gid);
         if (!g) return message.reply('⚠️ Giveaway not found. Use the ID from `;giveaway list` or paste the giveaway message link.');
         try {
-            const res = sub === 'end' ? await gw.endGiveaway(g.id) : (sub === 'reroll' ? await gw.rerollGiveaway(g.id) : gw.cancelGiveaway(g.id));
+            const res = sub === 'end'
+                ? await gw.endGiveaway(g.id, { guildId: gid })
+                : (sub === 'reroll' ? await gw.rerollGiveaway(g.id, { guildId: gid }) : gw.cancelGiveaway(g.id, gid));
             if (res.error) return message.reply('⚠️ ' + res.error);
             const done = sub === 'cancel' ? 'cancelled' : (sub === 'reroll' ? 'rerolled' : 'ended');
             return message.reply('✅ Giveaway ' + done + (res.winners && res.winners.length ? ' — winners: ' + res.winners.map(w => '<@' + w + '>').join(', ') : ''));

@@ -41,7 +41,10 @@ const REGEX_INPUT_CAP = 500;
 // ("I set it up and it runs /help instead"). The registry is required lazily:
 // commands/* requires this module back, and a top-level require here would be
 // a cycle at load time.
+const RESERVED_PREFIX_ALIASES = new Set(['server', 'growth']);
+
 function isReservedName(name) {
+    if (RESERVED_PREFIX_ALIASES.has(name)) return true;
     try {
         const { commandRegistry } = require('./commands/registry');
         return Object.prototype.hasOwnProperty.call(commandRegistry, name);
@@ -255,13 +258,21 @@ function addAutoresponder(guildId, opts, createdBy) {
 function updateAutoresponder(guildId, id, patch) {
     const current = getAutoresponder(guildId, id);
     if (!current) return { error: 'Autoresponder not found.' };
+    let nextCooldown = current.cooldownMs;
+    if (patch && patch.cooldownMs !== undefined) {
+        const parsed = Number(patch.cooldownMs);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+            return { error: 'Cooldown must be a non-negative number.' };
+        }
+        nextCooldown = parsed;
+    }
     const next = {
         trigger: patch && patch.trigger !== undefined ? patch.trigger : current.trigger,
         matchType: patch && patch.matchType !== undefined ? patch.matchType : current.matchType,
         response: patch && patch.response !== undefined ? patch.response : current.response,
         channelId: patch && patch.channelId !== undefined ? (patch.channelId || null) : current.channelId,
         enabled: patch && patch.enabled !== undefined ? !!patch.enabled : current.enabled,
-        cooldownMs: patch && patch.cooldownMs !== undefined ? patch.cooldownMs : current.cooldownMs,
+        cooldownMs: nextCooldown,
     };
     if (!MATCH_TYPES.includes(next.matchType)) return { error: 'Unknown match type.' };
     const triggerCheck = validateTrigger(next.matchType, next.trigger);
@@ -344,9 +355,14 @@ function expandResponse(text, { member, channel, args } = {}) {
 }
 
 // User mentions are allowed so {user} reads as a mention; @everyone/@here and
-// role pings are not, and a reply never pings the author again.
-function responsePayload(response, asEmbed) {
-    const allowedMentions = { parse: ['users'], repliedUser: false };
+// role pings are not, and a reply never pings the author again. When the
+// template interpolates untrusted `{args}`, narrow user pings to the invoking
+// author only so a member cannot weaponize `{args}` to ping arbitrary users.
+function responsePayload(response, asEmbed, { template = '', authorId = null } = {}) {
+    const usesArgs = typeof template === 'string' && template.includes('{args}');
+    const allowedMentions = usesArgs
+        ? { users: authorId ? [authorId] : [], repliedUser: false }
+        : { parse: ['users'], repliedUser: false };
     if (asEmbed) return { embeds: [makeEmbed({ description: truncate(response, 4096) })], allowedMentions };
     return { content: truncate(response, 2000), allowedMentions };
 }
@@ -360,6 +376,8 @@ async function sendResponse(message, payload) {
 
 // ──────────────────── Message path ────────────────────
 
+const CUSTOM_CMD_COOLDOWN_MS = 3000;
+
 async function handleCustomCommand(message, prefix) {
     if (!message || !message.guild || typeof message.content !== 'string') return false;
     if (!prefix || !message.content.startsWith(prefix)) return false;
@@ -370,10 +388,21 @@ async function handleCustomCommand(message, prefix) {
     const command = getCustomCommand(message.guild.id, name);
     if (!command) return false;
 
+    const now = Date.now();
+    const authorId = message.author ? message.author.id : 'unknown';
+    const throttleKey = 'cc:' + message.guild.id + ':' + name + ':' + authorId;
+    if (now - (lastResponded.get(throttleKey) || 0) < CUSTOM_CMD_COOLDOWN_MS) return true;
+    lastResponded.set(throttleKey, now);
+    if (lastResponded.size > MAX_THROTTLE_ENTRIES) {
+        for (const [k, ts] of lastResponded) {
+            if (now - ts > 60 * 60 * 1000) lastResponded.delete(k);
+        }
+    }
+
     const args = after.slice(name.length).trim();
     const response = expandResponse(command.response, { member: message.member, channel: message.channel, args });
     try {
-        await sendResponse(message, responsePayload(response, command.asEmbed));
+        await sendResponse(message, responsePayload(response, command.asEmbed, { template: command.response, authorId: message.author?.id }));
         bumpCustomCommandUses(message.guild.id, name);
     } catch (err) {
         logError(err, 'customCommands', 'custom_command:' + name);
@@ -415,7 +444,7 @@ async function handleAutoresponders(message) {
 
         const response = expandResponse(responder.response, { member: message.member, channel: message.channel, args: message.content });
         try {
-            await sendResponse(message, responsePayload(response, false));
+            await sendResponse(message, responsePayload(response, false, { template: responder.response, authorId: message.author?.id }));
             bumpAutoresponderUses(message.guild.id, responder.id);
         } catch (err) {
             logError(err, 'customCommands', 'autoresponder:' + responder.id);

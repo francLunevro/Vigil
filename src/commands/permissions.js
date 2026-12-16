@@ -1,8 +1,12 @@
 const { EmbedBuilder } = require('discord.js');
-const { grantPermission, revokePermission, getAllPermissions } = require('../permissions');
+const { grantPermission, revokePermission, revokeAllPermissions, getAllPermissions } = require('../permissions');
 const { isOwner } = require('../helpers');
+const { OWNER_ONLY_COMMANDS } = require('../commandPolicy');
 
 async function executePerm(interaction) {
+    if (!isOwner(interaction.user.id)) {
+        return interaction.reply({ content: '\u274C Only the bot owner can manage command permissions.', ephemeral: true });
+    }
     const sub = interaction.options.getSubcommand();
     const guild = interaction.guild;
 
@@ -10,9 +14,8 @@ async function executePerm(interaction) {
         const user = interaction.options.getUser('user');
         const command = interaction.options.getString('command');
 
-        // Can't grant owner-only commands
-        const ownerOnly = ['deploy', 'botavatar', 'botname', 'presence', 'embedconfig', 'shutdown', 'perm'];
-        if (ownerOnly.includes(command)) {
+        // Can't grant owner-only commands (canonical list shared with _guard.js)
+        if (OWNER_ONLY_COMMANDS.has(command)) {
             return interaction.reply({ content: '\u26A0\uFE0F That command is owner-only and cannot be granted to others.', ephemeral: true });
         }
 
@@ -52,12 +55,8 @@ async function executePerm(interaction) {
         const user = interaction.options.getUser('user');
         const command = interaction.options.getString('command');
 
-        const grantableCmds = ['role', 'purge', 'slowmode', 'nickname', 'kick', 'ban', 'unban', 'timeout', 'untimeout', 'warn', 'warnings', 'clearwarnings', 'lock', 'unlock', 'say', 'embed', 'userinfo', 'avatar', 'track', 'log', 'poll', 'announce', 'reactionrole', 'prefix'];
-
         if (command === 'all') {
-            for (const cmd of grantableCmds) {
-                revokePermission(guild.id, cmd, user.id);
-            }
+            revokeAllPermissions(guild.id, user.id);
             const embed = new EmbedBuilder()
                 .setColor('Red')
                 .setTitle('\uD83D\uDD11 All Permissions Revoked')

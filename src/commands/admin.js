@@ -208,7 +208,7 @@ async function executeSay(interaction) {
     }
 
     try {
-        await channel.send(message);
+        await channel.send({ content: message, allowedMentions: { parse: ['users'] } });
         const embed = new EmbedBuilder()
             .setColor(0x5865F2)
             .setTitle('\uD83D\uDCAC Message Sent')
@@ -246,7 +246,7 @@ async function executeEmbed(interaction) {
             .setFooter({ text: 'Sent by ' + interaction.user.tag })
             .setTimestamp();
 
-        await channel.send({ embeds: [embed] });
+        await channel.send({ embeds: [embed], allowedMentions: { parse: ['users'] } });
         await interaction.reply({
             content: '\u2705 Embed sent to ' + channel,
             ephemeral: true,
@@ -450,6 +450,15 @@ async function executeAnnounce(interaction) {
     if (!channel.isTextBased?.()) {
         return interaction.reply({ content: '\u26A0\uFE0F Please select a text channel.', ephemeral: true });
     }
+    if (ping) {
+        const { isOwner } = require('../helpers');
+        const canPingEveryone = isOwner(interaction.user.id) ||
+            !!interaction.member?.permissions?.has?.(PermissionFlagsBits.MentionEveryone) ||
+            !!interaction.memberPermissions?.has?.(PermissionFlagsBits.MentionEveryone);
+        if (!canPingEveryone) {
+            return interaction.reply({ content: '\u26A0\uFE0F You need the **Mention Everyone** permission to ping `@everyone`.', ephemeral: true });
+        }
+    }
 
     let color = 0x5865F2;
     try {
@@ -465,9 +474,10 @@ async function executeAnnounce(interaction) {
         .setTimestamp();
 
     const content = ping ? '@everyone' : '';
+    const allowedMentions = ping ? { parse: ['everyone'] } : { parse: ['users'] };
 
     try {
-        await channel.send({ content, embeds: [embed] });
+        await channel.send({ content, embeds: [embed], allowedMentions });
         await interaction.reply({ content: '\u2705 Announcement sent to ' + channel, ephemeral: true })                .catch((err) => logError(err, 'commands', 'admin/reply_failed'));
             } catch (err) {
         await interaction.reply({ content: '\u26A0\uFE0F Failed to send announcement: ' + err.message, ephemeral: true })                .catch((err) => logError(err, 'commands', 'admin/reply_failed'));

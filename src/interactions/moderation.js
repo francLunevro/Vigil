@@ -15,6 +15,25 @@ const { sendLog, modActionLogEmbed, membershipField } = require('../logging');
 const { hierarchyBlock } = require('../modGuard');
 const { sendPunishmentDm } = require('../modDm');
 const { applyTempBan } = require('../tempBans');
+const { hasCommandAccess } = require('../commands/_guard');
+
+// Bounded set of warn-prompt message IDs whose modal has already been submitted,
+// preventing a single `wm_` button from issuing unlimited warnings on replay.
+const consumedWarnPrompts = new Set();
+const MAX_CONSUMED_WARN_PROMPTS = 1000;
+function markWarnPromptConsumed(messageId) {
+    if (!messageId) return;
+    if (consumedWarnPrompts.size >= MAX_CONSUMED_WARN_PROMPTS) {
+        consumedWarnPrompts.delete(consumedWarnPrompts.values().next().value);
+    }
+    consumedWarnPrompts.add(messageId);
+}
+
+// Re-check command authorization at button/modal execution time: a staff member's
+// `/perm` grant may have been revoked between the prompt and the click.
+function stillAuthorized(interaction, commandName) {
+    return hasCommandAccess(interaction.guild?.id, commandName, interaction.user?.id);
+}
 
 // ──────────────────── Cancel ────────────────────
 
@@ -31,6 +50,9 @@ async function handleCancel(interaction) {
 // ──────────────────── Confirm Kick ────────────────────
 
 async function handleConfirmKick(interaction, parts) {
+    if (!stillAuthorized(interaction, 'kick')) {
+        return interaction.update({ content: '❌ You no longer have permission to use `/kick`.', components: [], embeds: [] });
+    }
     const targetId = parts.slice(2).join('_');
     const guild = interaction.guild;
 
@@ -85,10 +107,13 @@ async function handleConfirmKick(interaction, parts) {
 // ──────────────────── Confirm Temp Ban ────────────────────
 
 async function handleConfirmTempBan(interaction, parts) {
+    if (!stillAuthorized(interaction, 'tempban')) {
+        return interaction.update({ content: '❌ You no longer have permission to use `/tempban`.', components: [], embeds: [] });
+    }
     // ctb_{initiatorId}_{targetId}_{duration}_{deleteSeconds}
     const targetId = parts[2];
     const duration = parts[3] || '7d';
-    const deleteSeconds = parseInt(parts[4]) || 0;
+    const deleteSeconds = Math.min(Math.max(parseInt(parts[4], 10) || 0, 0), 604800);
     const guild = interaction.guild;
 
     if (!guild.members.me.permissions.has(PermissionFlagsBits.BanMembers)) {
@@ -96,7 +121,8 @@ async function handleConfirmTempBan(interaction, parts) {
     }
 
     // Re-checked at execution: roles can change between the prompt and the click.
-    const blocked = hierarchyBlock(interaction, await guild.members.fetch(targetId).catch(() => null));
+    const targetMember = await guild.members.fetch(targetId).catch(() => null);
+    const blocked = hierarchyBlock(interaction, targetMember);
     if (blocked) {
         return interaction.update({ content: '❌ ' + blocked, components: [], embeds: [] });
     }
@@ -140,12 +166,14 @@ async function handleConfirmTempBan(interaction, parts) {
 
         await interaction.update({ embeds: [embed], components: [] });
 
-        await sendPunishmentDm({
-            guild, user: tbTarget, userId: targetId, action: 'tempban', reason,
-            caseNumber: modCase ? modCase.case_number : null,
-            durationLabel,
-            expiresAt: unbanAt,
-        });
+        if (targetMember) {
+            await sendPunishmentDm({
+                guild, user: tbTarget, userId: targetId, action: 'tempban', reason,
+                caseNumber: modCase ? modCase.case_number : null,
+                durationLabel,
+                expiresAt: unbanAt,
+            });
+        }
     } catch (err) {
         logError(err, 'interactions', 'confirmTempBan');
         await interaction.update({ content: '❌ Failed to temp ban: ' + err.message, components: [], embeds: [] });
@@ -155,10 +183,22 @@ async function handleConfirmTempBan(interaction, parts) {
 // ──────────────────── Confirm Ban ────────────────────
 
 async function handleConfirmBan(interaction, parts) {
-    // cb_{initiatorId}_{targetId}[_clear] — the optional trailing "clear" flag
-    // selects message deletion and must NOT become part of the target ID.
-    const deleteMessageSeconds = parts[parts.length - 1] === 'clear' ? 86400 : 0;
-    const targetId = (deleteMessageSeconds ? parts.slice(2, -1) : parts.slice(2)).join('_');
+    if (!stillAuthorized(interaction, 'ban')) {
+        return interaction.update({ content: '❌ You no longer have permission to use `/ban`.', components: [], embeds: [] });
+    }
+    // cb_{initiatorId}_{targetId}[_clear | _<deleteSeconds>]
+    let deleteMessageSeconds = 0;
+    let targetId;
+    const tail = parts[parts.length - 1];
+    if (parts.length > 3 && tail === 'clear') {
+        deleteMessageSeconds = 86400;
+        targetId = parts.slice(2, -1).join('_');
+    } else if (parts.length > 3 && /^\d+$/.test(tail)) {
+        deleteMessageSeconds = Math.min(Math.max(parseInt(tail, 10) || 0, 0), 604800);
+        targetId = parts.slice(2, -1).join('_');
+    } else {
+        targetId = parts.slice(2).join('_');
+    }
     const guild = interaction.guild;
 
     if (!guild.members.me.permissions.has(PermissionFlagsBits.BanMembers)) {
@@ -166,7 +206,8 @@ async function handleConfirmBan(interaction, parts) {
     }
 
     // Re-checked at execution: roles can change between the prompt and the click.
-    const blocked = hierarchyBlock(interaction, await guild.members.fetch(targetId).catch(() => null));
+    const targetMember = await guild.members.fetch(targetId).catch(() => null);
+    const blocked = hierarchyBlock(interaction, targetMember);
     if (blocked) {
         return interaction.update({ content: '❌ ' + blocked, components: [], embeds: [] });
     }
@@ -195,10 +236,12 @@ async function handleConfirmBan(interaction, parts) {
             .setDescription('<@' + targetId + '> has been banned.');
         await interaction.update({ embeds: [embed], components: [] });
 
-        await sendPunishmentDm({
-            guild, user: banTarget, userId: targetId, action: 'ban', reason,
-            caseNumber: modCase ? modCase.case_number : null,
-        });
+        if (targetMember) {
+            await sendPunishmentDm({
+                guild, user: banTarget, userId: targetId, action: 'ban', reason,
+                caseNumber: modCase ? modCase.case_number : null,
+            });
+        }
     } catch (err) {
         logError(err, 'interactions', 'confirmBan');
         await interaction.update({ content: '❌ Failed to ban: ' + err.message, components: [], embeds: [] });
@@ -208,7 +251,10 @@ async function handleConfirmBan(interaction, parts) {
 // ──────────────────── Confirm Purge ────────────────────
 
 async function handleConfirmPurge(interaction, parts) {
-    const amount = parseInt(parts[2]) || 0;
+    if (!stillAuthorized(interaction, 'purge')) {
+        return interaction.update({ content: '❌ You no longer have permission to use `/purge`.', components: [], embeds: [] });
+    }
+    const amount = parseInt(parts[2], 10) || 0;
     const guild = interaction.guild;
 
     if (!guild.members.me.permissions.has(PermissionFlagsBits.ManageMessages)) {
@@ -251,7 +297,19 @@ async function handleConfirmPurge(interaction, parts) {
 // ──────────────────── Warn Modal (open) ────────────────────
 
 async function handleWarnModalOpen(interaction, parts) {
+    if (!stillAuthorized(interaction, 'warn')) {
+        return interaction.update({ content: '❌ You no longer have permission to use `/warn`.', components: [], embeds: [] });
+    }
+    const promptMsgId = interaction.message?.id;
+    if (promptMsgId && consumedWarnPrompts.has(promptMsgId)) {
+        return interaction.update({ content: '⚠️ This warning prompt has already been used.', components: [], embeds: [] });
+    }
     const targetId = parts.slice(2).join('_');
+    const targetMember = interaction.guild?.members?.fetch ? await interaction.guild.members.fetch(targetId).catch(() => null) : null;
+    const blocked = hierarchyBlock(interaction, targetMember);
+    if (blocked) {
+        return interaction.update({ content: '❌ ' + blocked, components: [], embeds: [] });
+    }
 
     const modal = new ModalBuilder()
         .setCustomId('wr_' + interaction.user.id + '_' + targetId)
@@ -281,6 +339,19 @@ async function handleWarnSubmit(interaction, parts) {
     if (interaction.user.id !== initiatorId) {
         return interaction.reply({ content: '❌ This isn\'t your warning form.', ephemeral: true });
     }
+    if (!stillAuthorized(interaction, 'warn')) {
+        return interaction.reply({ content: '❌ You no longer have permission to use `/warn`.', ephemeral: true });
+    }
+    const promptMsgId = interaction.message?.id;
+    if (promptMsgId && consumedWarnPrompts.has(promptMsgId)) {
+        return interaction.reply({ content: '⚠️ This warning prompt has already been submitted.', ephemeral: true });
+    }
+
+    const targetMember = interaction.guild?.members?.fetch ? await interaction.guild.members.fetch(targetId).catch(() => null) : null;
+    const blocked = hierarchyBlock(interaction, targetMember);
+    if (blocked) {
+        return interaction.reply({ content: '❌ ' + blocked, ephemeral: true });
+    }
 
     // Validate and sanitize the reason
     const validation = validateModalInput(rawReason, { required: true, maxLength: 1000 });
@@ -288,6 +359,13 @@ async function handleWarnSubmit(interaction, parts) {
         return interaction.reply({ content: '❌ ' + validation.error, ephemeral: true });
     }
     const reason = validation.value;
+
+    if (promptMsgId) {
+        markWarnPromptConsumed(promptMsgId);
+        if (typeof interaction.message?.edit === 'function') {
+            interaction.message.edit({ components: [] }).catch((err) => logError(err, 'interactions', 'warn_disable_button'));
+        }
+    }
 
     const warnings = addWarning(interaction.guild.id, targetId, interaction.user.tag, reason);
     const modCase = createCase(interaction.guild.id, targetId, interaction.user.id, interaction.user.tag, 'warn', reason);

@@ -17,6 +17,7 @@ const { PermissionFlagsBits } = require('discord.js');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'logs-search-test-'));
 process.env.DATA_DIR = tmp;
+process.env.OWNER_ID = 'owner1';
 
 const { getDb, closeDb } = require('../src/db');
 const logSearch = require('../src/logSearch');

@@ -20,10 +20,11 @@
 const { PermissionFlagsBits } = require('discord.js');
 const { getDb } = require('./db');
 const { logError } = require('./logError');
-const { checkHierarchy } = require('./modGuard');
+const { checkHierarchy, roleHasDangerousPermissions } = require('./modGuard');
 
 let client = null;
 let sweepInterval = null;
+let sweeping = false;
 
 const SWEEP_INTERVAL_MS = 30 * 1000;
 // Give up after this many failed removals so a permanently-stuck row can't
@@ -150,6 +151,22 @@ async function findMember(guild, userId) {
     return guild.members.fetch(userId).catch(() => null);
 }
 
+// Distinguishes confirmed absence (10007 Unknown Member / null return) from
+// transient API failures (5xx / network timeout) so a temporary Discord outage
+// does not cause the sweeper to drop an expired role row and leave it permanent.
+async function findMemberForSweep(guild, userId) {
+    if (guild.members.cache.has(userId)) return { member: guild.members.cache.get(userId), transientError: null };
+    try {
+        const member = await guild.members.fetch(userId);
+        return { member: member || null, transientError: null };
+    } catch (err) {
+        if (err && (err.code === 10007 || err.code === 10013)) {
+            return { member: null, transientError: null };
+        }
+        return { member: null, transientError: err || new Error('Member fetch failed') };
+    }
+}
+
 // ──────────────────── Grant / revoke ────────────────────
 
 // Adds the role and records the expiry. Returns { error } when either step
@@ -213,62 +230,82 @@ async function revokeTempRole({ guild, userId, roleId, reason, actorId }) {
 // ──────────────────── Sweeper ────────────────────
 
 async function sweepExpiredTempRoles() {
-    if (!client) return 0;
-    const db = getDb();
-    const now = Date.now();
-    const due = db.prepare('SELECT * FROM temp_roles WHERE expires_at <= ?').all(now);
-    let stripped = 0;
+    if (!client || sweeping) return 0;
+    sweeping = true;
+    try {
+        const db = getDb();
+        const now = Date.now();
+        const due = db.prepare('SELECT * FROM temp_roles WHERE expires_at <= ?').all(now);
+        let stripped = 0;
 
-    for (const raw of due) {
-        const row = mapRow(raw);
-        const guild = client.guilds.cache.get(row.guildId);
-        if (!guild) {
-            // Bot removed from the server — nothing left to strip.
-            deleteTempRoleRow(row.id);
-            continue;
-        }
-
-        const member = await findMember(guild, row.userId);
-        if (!member) {
-            // They're gone. Drop the row: if they rejoin while still in date,
-            // restoreTempRolesForMember() re-applies it from a matching row, and
-            // once expired there is nothing to restore.
-            deleteTempRoleRow(row.id);
-            continue;
-        }
-
-        try {
-            await member.roles.remove(row.roleId, 'Temporary role expired');
-            deleteTempRoleRow(row.id);
-            stripped++;
-            console.log('[TempRole] Stripped role', row.roleId, 'from', row.userId, 'in', row.guildId);
-        } catch (err) {
-            if (TERMINAL_CODES.has(err && err.code)) {
-                // The role or the member is gone, or we lost the permission.
-                // Retrying can't help, and the row is what makes the expiry
-                // visible, so log loudly and drop it.
-                console.error('[TempRole] Could not strip role', row.roleId, 'from', row.userId, '- giving up (' + (err.message || err) + ')');
-                logError(err, 'tempRoles', 'expire_terminal');
+        for (const raw of due) {
+            const row = mapRow(raw);
+            const guild = client.guilds.cache.get(row.guildId);
+            if (!guild) {
+                // Bot removed from the server — nothing left to strip.
                 deleteTempRoleRow(row.id);
                 continue;
             }
-            const attempts = row.attempts + 1;
-            if (attempts >= MAX_ATTEMPTS) {
-                console.error('[TempRole] Giving up on role', row.roleId, 'for', row.userId, 'after', attempts, 'attempts');
-                logError(err, 'tempRoles', 'expire_giveup');
+            if (guild.available === false) continue;
+
+            const { member, transientError } = await findMemberForSweep(guild, row.userId);
+            if (transientError) {
+                // Transient Discord outage — keep row and count toward retry budget
+                // instead of dropping it and leaving the expired role permanent.
+                const attempts = row.attempts + 1;
+                if (attempts >= MAX_ATTEMPTS) {
+                    console.error('[TempRole] Giving up on role', row.roleId, 'for', row.userId, 'after', attempts, 'fetch failures');
+                    logError(transientError, 'tempRoles', 'expire_fetch_giveup');
+                    deleteTempRoleRow(row.id);
+                } else {
+                    db.prepare('UPDATE temp_roles SET attempts = ? WHERE id = ?').run(attempts, row.id);
+                    logError(transientError, 'tempRoles', 'expire_fetch_retry');
+                }
+                continue;
+            }
+            if (!member) {
+                // Confirmed absent (Unknown Member / null). Drop the row: once expired
+                // there is nothing left to strip or restore.
                 deleteTempRoleRow(row.id);
-            } else {
-                db.prepare('UPDATE temp_roles SET attempts = ? WHERE id = ?').run(attempts, row.id);
-                logError(err, 'tempRoles', 'expire_retry');
+                continue;
+            }
+
+            try {
+                await member.roles.remove(row.roleId, 'Temporary role expired');
+                deleteTempRoleRow(row.id);
+                stripped++;
+                console.log('[TempRole] Stripped role', row.roleId, 'from', row.userId, 'in', row.guildId);
+            } catch (err) {
+                if (TERMINAL_CODES.has(err && err.code)) {
+                    // The role or the member is gone, or we lost the permission.
+                    // Retrying can't help, and the row is what makes the expiry
+                    // visible, so log loudly and drop it.
+                    console.error('[TempRole] Could not strip role', row.roleId, 'from', row.userId, '- giving up (' + (err.message || err) + ')');
+                    logError(err, 'tempRoles', 'expire_terminal');
+                    deleteTempRoleRow(row.id);
+                    continue;
+                }
+                const attempts = row.attempts + 1;
+                if (attempts >= MAX_ATTEMPTS) {
+                    console.error('[TempRole] Giving up on role', row.roleId, 'for', row.userId, 'after', attempts, 'attempts');
+                    logError(err, 'tempRoles', 'expire_giveup');
+                    deleteTempRoleRow(row.id);
+                } else {
+                    db.prepare('UPDATE temp_roles SET attempts = ? WHERE id = ?').run(attempts, row.id);
+                    logError(err, 'tempRoles', 'expire_retry');
+                }
             }
         }
+        return stripped;
+    } finally {
+        sweeping = false;
     }
-    return stripped;
 }
 
-// A member's roles are dropped when they leave, so anything still in date is
-// re-applied on rejoin. Expired rows are cleaned up here instead of waiting for
-// the next sweep.
+// A member's roles are dropped when they leave, so non-privileged roles still
+// in date (e.g. a mute role) are re-applied on rejoin. Privileged/dangerous
+// roles are NEVER auto-restored on rejoin (a kicked or departed moderator must
+// be explicitly re-granted by staff) and their stale rows are cleared.
 async function restoreTempRolesForMember(member) {
     if (!member || !member.guild || !member.user || member.user.bot) return 0;
     let restored = 0;
@@ -281,6 +318,10 @@ async function restoreTempRolesForMember(member) {
         }
         const role = member.guild.roles.cache.get(row.roleId);
         if (!role) {
+            deleteTempRoleRow(row.id);
+            continue;
+        }
+        if (roleHasDangerousPermissions(role)) {
             deleteTempRoleRow(row.id);
             continue;
         }

@@ -374,10 +374,7 @@ async function checkMessage(message, guildId) {
             const whitelist = getAutoModFilters(guildId, 'links');
             const allLinks = content.match(linkRegex) || [];
             const allowed = whitelist.length === 0 ? [] : whitelist.map(f => f.pattern.toLowerCase());
-            const blocked = allLinks.filter(link => {
-                if (allowed.length === 0) return true; // no whitelist = block all
-                return !allowed.some(a => link.toLowerCase().includes(a));
-            });
+            const blocked = allLinks.filter(link => !isAllowedUrl(link, allowed));
             if (blocked.length > 0) {
                 violations.push({ type: 'link', rule: rules.links, reason: 'Blocked link' });
             }
@@ -401,6 +398,39 @@ async function checkMessage(message, guildId) {
     return violations.length > 0;
 }
 
+// Strict hostname + optional path-prefix matcher for the AutoMod link allowlist.
+// Rejects query/fragment/userinfo/suffix spoofing like `https://evil.com/?q=youtube.com`,
+// `https://youtube.com@evil.com`, or `https://notyoutube.com`.
+function isAllowedUrl(rawLink, allowedEntries) {
+    if (!Array.isArray(allowedEntries) || allowedEntries.length === 0) return false;
+    const cleaned = String(rawLink || '').replace(/[),.;!?\]>]+$/, '');
+    let parsed;
+    try { parsed = new URL(cleaned); } catch { return false; }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const linkHost = parsed.hostname.toLowerCase();
+    const linkPath = parsed.pathname.toLowerCase();
+
+    for (const rawEntry of allowedEntries) {
+        const entry = String(rawEntry || '').trim().toLowerCase();
+        if (!entry) continue;
+        let entryHost = '';
+        let entryPath = '';
+        try {
+            const entryUrl = new URL(entry.includes('://') ? entry : 'https://' + entry);
+            entryHost = entryUrl.hostname.toLowerCase();
+            entryPath = entryUrl.pathname && entryUrl.pathname !== '/' ? entryUrl.pathname.replace(/\/+$/, '') : '';
+        } catch {
+            continue;
+        }
+        if (!entryHost) continue;
+        const hostMatches = linkHost === entryHost || linkHost.endsWith('.' + entryHost);
+        if (!hostMatches) continue;
+        if (!entryPath) return true;
+        if (linkPath === entryPath || linkPath.startsWith(entryPath + '/')) return true;
+    }
+    return false;
+}
+
 async function executeAutoModAction(message, guildId, violation) {
     const action = violation.rule.action;
 
@@ -414,7 +444,7 @@ async function executeAutoModAction(message, guildId, violation) {
     // Warn user
     if (action === 'warn' || action === 'timeout') {
         try {
-            await message.member.send('⚠️ **Auto-Moderation** in **' + message.guild.name + '**\\nReason: ' + violation.reason).catch((err) => logError(err, 'automod', 'notify_member'));
+            await message.member.send('⚠️ **Auto-Moderation** in **' + message.guild.name + '**\nReason: ' + violation.reason).catch((err) => logError(err, 'automod', 'notify_member'));
         } catch { /* DMs closed */ }
     }
 
@@ -543,6 +573,7 @@ module.exports = {
     ACTIONS,
     FILTER_TYPES,
     isValidRegex,
+    isAllowedUrl,
     getAutoModRules,
     updateAutoModRule,
     getAutoModFilters,

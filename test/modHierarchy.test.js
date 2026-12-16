@@ -249,10 +249,12 @@ test('/role add refuses a role above the moderator rank', async () => {
 
 test('confirm button re-checks the hierarchy at execution time', async () => {
     // Roles can change between the prompt and the click.
+    const { grantPermission } = require('../src/permissions');
     const mod = member('mod', 50);
     let kicked = 0;
     const target = member('target', 80, { kick: async () => { kicked += 1; } });
     const guild = makeGuild({ members: [mod, target] });
+    grantPermission(guild.id, 'kick', 'mod');
     const interaction = makeInteraction({ guild, actor: mod, customId: 'ck_mod_target' });
 
     await handleConfirmKick(interaction, ['ck', 'mod', 'target']);
