@@ -76,3 +76,27 @@ test('body-parser and Multer resolve past the request teardown advisories', () =
     assert.ok(atLeast(versionOf('multer'), '2.5.0'));
     assert.ok(atLeast(versionOf('qs'), '6.17.1'));
 });
+
+test('ws is past the unbounded automatic pong memory-exhaustion DoS (CVE-2026-140009 / GHSA-37g9-w4hg-h9qr)', () => {
+    const ws = versionOf('ws');
+    assert.ok(atLeast(ws, '8.23.0'), 'ws must be 8.23.0 or newer, got ' + ws);
+});
+
+test('semver is past the range-parsing ReDoS advisory (GHSA-rfgr-cjwv-66j6)', () => {
+    const semver = versionOf('semver');
+    assert.ok(atLeast(semver, '7.8.6'), 'semver must be 7.8.6 or newer, got ' + semver);
+});
+
+test('vite and rolldown are past the dev-server virtual-module RCE (CVE-2026-140097 / GHSA-p4f5-76q4-ffq7)', () => {
+    const vite = versionOf('vite');
+    const rolldown = versionOf('rolldown');
+    assert.ok(atLeast(vite, '8.3.7'), 'vite must be 8.3.7 or newer, got ' + vite);
+    assert.ok(atLeast(rolldown, '1.3.1'), 'rolldown must be 1.3.1 or newer, got ' + rolldown);
+});
+
+test('dev tooling dependencies cross-spawn and minimatch resolve to patched versions', () => {
+    const crossSpawn = versionOf('cross-spawn');
+    const minimatch = versionOf('minimatch');
+    assert.ok(atLeast(crossSpawn, '7.1.1'), 'cross-spawn must be 7.1.1 or newer, got ' + crossSpawn);
+    assert.ok(atLeast(minimatch, '11.0.8'), 'minimatch must be 11.0.8 or newer, got ' + minimatch);
+});

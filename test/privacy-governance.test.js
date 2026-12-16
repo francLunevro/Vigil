@@ -263,7 +263,7 @@ test('anonymous polls hash voter IDs, block Show Voters, reject ended/bad option
     });
 
     const edits = [];
-    const makeVoteInt = (uid, opt) => ({
+    const makeVoteInt = (uid, _opt) => ({
         user: { id: uid },
         message: {
             id: 'poll-anon-1',
