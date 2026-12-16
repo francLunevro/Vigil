@@ -13,10 +13,28 @@ const { logError } = require('../../logError');
 const { sanitizeForDB, formatDuration } = require('../../helpers');
 const { sendPunishmentDm } = require('../../modDm');
 const { getClient } = require('../core');
+const { canReadLoggedChannel } = require('./02-auth');
 const tempRoles = require('../../tempRoles');
 
 function register(app, ctx) {
     const { requireAuth, checkOwner, getSessionUser } = ctx;
+
+    function readMessageLog(req, guild, limit, { search, action, channel, userId } = {}) {
+        const clauses = ['guild_id = ?'];
+        const params = [guild.id];
+        if (!checkOwner(req)) {
+            const readable = [...guild.channels.cache.keys()].filter(id => canReadLoggedChannel(guild, id, req.discordUserId));
+            if (!readable.length) return [];
+            clauses.push('channel_id IN (SELECT value FROM json_each(?))');
+            params.push(JSON.stringify(readable));
+        }
+        if (search) { clauses.push('content LIKE ?'); params.push('%' + search + '%'); }
+        if (action) { clauses.push('action = ?'); params.push(action); }
+        if (channel) { clauses.push('channel_id = ?'); params.push(channel); }
+        if (userId) { clauses.push('author_id = ?'); params.push(userId); }
+        return getDb().prepare('SELECT * FROM message_log WHERE ' + clauses.join(' AND ') + ' ORDER BY logged_at DESC LIMIT ?')
+            .all(...params, limit);
+    }
 
     // ── Mod Actions API ──
     app.post('/api/server/:id/mod/warn', requireAuth, async (req, res) => {
@@ -531,21 +549,8 @@ function register(app, ctx) {
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const db = getDb();
         const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 50, 200));
-        const action = req.query.action || null;
-        const search = req.query.q || null;
-        let rows;
-        if (search && action) {
-            rows = db.prepare('SELECT * FROM message_log WHERE guild_id = ? AND content LIKE ? AND action = ? ORDER BY logged_at DESC LIMIT ?')
-                .all(guild.id, '%' + search + '%', action, limit);
-        } else if (search) {
-            rows = db.prepare('SELECT * FROM message_log WHERE guild_id = ? AND content LIKE ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, '%' + search + '%', limit);
-        } else if (action) {
-            rows = db.prepare('SELECT * FROM message_log WHERE guild_id = ? AND action = ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, action, limit);
-        } else {
-            rows = db.prepare('SELECT * FROM message_log WHERE guild_id = ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, limit);
-        }
+        const rows = readMessageLog(req, guild, limit, { search: req.query.q, action: req.query.action });
         res.json(rows.map(r => ({
             id: r.id,
             messageId: r.message_id,
@@ -566,23 +571,11 @@ function register(app, ctx) {
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'Server not found' });
-        const db = getDb();
         const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 1000, 5000));
-        const search = req.query.q || null;
-        const action = req.query.action || null;
-        const channel = req.query.channel || null;
-        const userId = req.query.userId || null;
-
-        const clauses = ['guild_id = ?'];
-        const params = [guild.id];
-        if (search) { clauses.push('content LIKE ?'); params.push('%' + search + '%'); }
-        if (action) { clauses.push('action = ?'); params.push(action); }
-        if (channel) { clauses.push('channel_id = ?'); params.push(channel); }
-        if (userId) { clauses.push('author_id = ?'); params.push(userId); }
-
         let rows;
         try {
-            rows = db.prepare('SELECT * FROM message_log WHERE ' + clauses.join(' AND ') + ' ORDER BY logged_at DESC LIMIT ?').all(...params, limit);
+            const { q: search, action, channel, userId } = req.query;
+            rows = readMessageLog(req, guild, limit, { search, action, channel, userId });
         } catch (err) {
             return res.status(500).json({ error: err.message });
         }
@@ -753,7 +746,7 @@ function register(app, ctx) {
 
         // 3. Message log (deleted/edited messages)
         if (type === 'all' || type === 'messages') {
-            const msgs = db.prepare('SELECT * FROM message_log WHERE guild_id = ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, Math.min(limit, 30));
+            const msgs = readMessageLog(req, guild, Math.min(limit, 30));
             for (const m of msgs) {
                 entries.push({
                     id: 'msg_' + m.id,

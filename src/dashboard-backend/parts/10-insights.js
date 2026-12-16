@@ -8,11 +8,12 @@ const { logError } = require('../../logError');
 const { getGuildStats } = require('../../stats');
 const { formatUptime } = require('../../helpers');
 const { getClient } = require('../core');
+const { canReadLoggedChannel } = require('./02-auth');
 const { logActivity, getActivity } = require('../../botActivity');
 const { getBanAppealCount } = require('../../banAppeals');
 
 function register(app, ctx) {
-    const { requireAuth, requireOwner, getScopedGuildIds, getLiveGuildScope, hasRecordCapability } = ctx;
+    const { requireAuth, requireOwner, getScopedGuildIds, getLiveAccess, hasRecordCapability } = ctx;
 
     // ── Bot Activity Timeline ──
     app.get('/api/activity/timeline', requireAuth, (req, res) => {
@@ -369,15 +370,15 @@ function register(app, ctx) {
     });
 
     function sendToStreams(message, allowsDelivery) {
-        const scopes = new Map();
+        const accessByToken = new Map();
         for (const [res, token] of sseClients) {
             try {
-                if (!scopes.has(token)) scopes.set(token, getLiveGuildScope(token));
-                const scope = scopes.get(token);
-                if (scope === undefined) closeStream(res);
-                else if (allowsDelivery(scope) && !res.write(message)) closeStream(res, true);
+                if (!accessByToken.has(token)) accessByToken.set(token, getLiveAccess(token));
+                const access = accessByToken.get(token);
+                if (access === undefined) closeStream(res);
+                else if (allowsDelivery(access) && !res.write(message)) closeStream(res, true);
             } catch (err) {
-                scopes.set(token, undefined);
+                accessByToken.set(token, undefined);
                 closeStream(res, true);
                 logError(err, 'dashboard', 'event_stream');
             }
@@ -396,7 +397,13 @@ function register(app, ctx) {
         if (!sseClients.size) return;
         const guildId = data?.guildId === undefined || data.guildId === null ? null : String(data.guildId);
         const message = 'data: ' + JSON.stringify({ type, data, time: Date.now() }) + '\n\n';
-        sendToStreams(message, scope => scope === null || (guildId !== null && scope.has(guildId)));
+        const messageEvent = type === 'msg_deleted' || type === 'msg_edited';
+        const guild = messageEvent ? getClient()?.guilds?.cache?.get(guildId) : null;
+        sendToStreams(message, ({ guilds, userId, readsRecords }) => {
+            if (guilds === null) return true;
+            return guilds.has(guildId) && (!messageEvent ||
+                (readsRecords && canReadLoggedChannel(guild, data?.channelId, userId)));
+        });
     };
 
     // ── Server Insights: Message activity ──

@@ -4,6 +4,7 @@
 // fail-closed tenant scoping that all later parts consume via ctx.
 
 const express = require('express');
+const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const {
     passwordMatches, checkRateLimit, checkBucketRateLimit,
     sessions, SESSION_TTL_MS, SESSION_MAX_MS, generateSession, sessionCookieOptions,
@@ -13,6 +14,16 @@ const {
 // ── Auth (password OR Discord ID + Access Token) ──
 const RECORD_CAPABILITIES = new Set(['records:read', 'records:write']);
 const RECORD_PATH = /^\/(?:notes|reports|ban-appeals|messages|modstats|auditlog|tickets|temp-roles)(?:\/|$)|^\/member\/[^/]+\/profile(?:\/|$)/i;
+
+function canReadLoggedChannel(guild, channelId, userId) {
+    const member = guild?.members?.cache?.get(userId);
+    const channel = guild?.channels?.cache?.get(channelId);
+    if (!member || !channel) return false;
+    const permissions = channel.permissionsFor?.(member);
+    if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory])) return false;
+    return channel.type !== ChannelType.PrivateThread || channel.members?.cache?.has(userId) ||
+        permissions.has(PermissionFlagsBits.ManageThreads);
+}
 
 function configuredStaffCapabilities() {
     const raw = process.env.DASHBOARD_STAFF_CAPABILITIES;
@@ -207,10 +218,14 @@ function register(app, ctx) {
         return scopeForSession(req.dashboardSession);
     }
 
-    // Undefined means invalid. Null is reserved for a valid installation owner.
-    function getLiveGuildScope(token) {
+    function getLiveAccess(token) {
         const session = resolveSession(token);
-        return session ? scopeForSession(session) : undefined;
+        if (!session) return undefined;
+        return {
+            guilds: scopeForSession(session),
+            userId: session.userId,
+            readsRecords: hasStaffRecordCapability(session.userId, 'records:read'),
+        };
     }
 
     function canAccessGuild(req, guildId) {
@@ -234,9 +249,12 @@ function register(app, ctx) {
     function hasRecordCapability(req, capability) {
         if (checkOwner(req)) return true;
         if (!req.authenticated) return false;
+        return hasStaffRecordCapability(req.discordUserId, capability);
+    }
+
+    function hasStaffRecordCapability(userId, capability) {
         if (!staffCapabilitiesConfigured) return true;
-        const configured = staffCapabilities.get(req.discordUserId);
-        return !!(configured && configured.has(capability));
+        return staffCapabilities.get(userId)?.has(capability) === true;
     }
 
     // Match and decode guild IDs using the same router as the handlers.
@@ -257,10 +275,10 @@ function register(app, ctx) {
     ctx.checkOwner = checkOwner;
     ctx.getSessionUser = getSessionUser;
     ctx.getScopedGuildIds = getScopedGuildIds;
-    ctx.getLiveGuildScope = getLiveGuildScope;
+    ctx.getLiveAccess = getLiveAccess;
     ctx.canAccessGuild = canAccessGuild;
     ctx.hasRecordCapability = hasRecordCapability;
     ctx.filterByScope = filterByScope;
 }
 
-module.exports = { register };
+module.exports = { register, canReadLoggedChannel };

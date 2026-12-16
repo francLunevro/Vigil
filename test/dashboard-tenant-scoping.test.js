@@ -8,7 +8,7 @@ const http = require('node:http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { Collection } = require('discord.js');
+const { ChannelType, Collection, PermissionFlagsBits, PermissionsBitField } = require('discord.js');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-tenant-scope-'));
 process.env.DATA_DIR = tmp;
@@ -425,11 +425,41 @@ test('role menu routes reject foreign menu IDs before any Discord message access
     assert.strictEqual(menus.getRoleMenu(guildA.id, localId), undefined);
 });
 
+function setMessageLogChannels() {
+    const permission = new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]);
+    guildA.members.cache.set(tenantUser, { id: tenantUser });
+    guildA.channels.cache.set('logs-readable', { permissionsFor: () => permission });
+    guildA.channels.cache.set('logs-restricted', {
+        type: ChannelType.PrivateThread, permissionsFor: () => permission, members: { cache: new Collection() },
+    });
+}
+
+test('dashboard message search, export and audit feeds enforce source channel access before limiting', async () => {
+    setMessageLogChannels();
+    const insert = getDb().prepare('INSERT INTO message_log (guild_id, channel_id, message_id, author_id, author_tag, content, action, logged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    insert.run(guildA.id, 'logs-readable', 'open-message', 'user', 'user', 'readable-marker', 'edited', 1);
+    insert.run(guildA.id, 'logs-restricted', 'private-message', 'user', 'user', 'private-marker', 'edited', 2);
+    insert.run(guildA.id, 'logs-missing', 'missing-message', 'user', 'user', 'missing-marker', 'edited', 3);
+    const headers = { Cookie: scopedCookie };
+    for (const route of ['messages?limit=1', 'messages/export?limit=1', 'auditlog?type=messages&limit=1']) {
+        const res = await request('GET', '/api/server/' + guildA.id + '/' + route, { headers });
+        assert.strictEqual(res.status, 200);
+        assert.match(res.raw, /readable-marker/);
+        assert.doesNotMatch(res.raw, /private-marker|missing-marker/);
+    }
+});
+
 test('SSE filters current grants, closes revoked and expired sessions, and keeps other streams live', { timeout: 8000 }, async () => {
+    setMessageLogChannels();
     const base = 'http://127.0.0.1:' + PORT;
     const { sessions, SESSION_MAX_MS } = require('../src/dashboard-backend/core');
     const ownerLogin = await request('POST', '/api/login', { body: { password: 'test-password' } });
     const ownerCookie = cookieFrom(ownerLogin);
+    const { accessToken } = addDashUser(writeOnlyUser, 'write-only');
+    getDb().prepare('INSERT OR REPLACE INTO dash_user_guilds (user_id, guild_id, granted_at) VALUES (?, ?, ?)')
+        .run(writeOnlyUser, guildA.id, Date.now());
+    const writeLogin = await request('POST', '/api/login', { body: { discordId: writeOnlyUser, accessToken } });
+    assert.strictEqual(writeLogin.status, 200);
     const controller = new AbortController();
     async function open(cookie) {
         const response = await fetch(base + '/api/events', { headers: { Cookie: cookie }, signal: controller.signal });
@@ -441,6 +471,7 @@ test('SSE filters current grants, closes revoked and expired sessions, and keeps
     try {
         const scoped = await open(scopedCookie);
         const owner = await open(ownerCookie);
+        const writer = await open(cookieFrom(writeLogin));
         const send = (guildId, marker) => global.broadcastDashboard('test', { guildId, marker });
         async function readThrough(reader, marker) {
             let body = '';
@@ -454,6 +485,15 @@ test('SSE filters current grants, closes revoked and expired sessions, and keeps
         send(guildB.id, 'foreign-marker');
         send(guildA.id, 'initial-marker');
         assert.ok(!(await readThrough(scoped, 'initial-marker')).includes('foreign-marker'));
+
+        global.broadcastDashboard('msg_deleted', { guildId: guildA.id, channelId: 'logs-restricted', content: 'private-event' });
+        global.broadcastDashboard('msg_edited', { guildId: guildA.id, channelId: 'logs-readable', content: 'readable-event' });
+        send(guildA.id, 'after-message-events');
+        const scopedEvents = await readThrough(scoped, 'after-message-events');
+        assert.match(scopedEvents, /readable-event/);
+        assert.doesNotMatch(scopedEvents, /private-event/);
+        assert.match(await readThrough(owner, 'after-message-events'), /private-event/);
+        assert.doesNotMatch(await readThrough(writer, 'after-message-events'), /readable-event|private-event/);
 
         getDb().prepare('DELETE FROM dash_user_guilds WHERE user_id = ? AND guild_id = ?').run(tenantUser, guildA.id);
         send(guildA.id, 'removed-grant-marker');
