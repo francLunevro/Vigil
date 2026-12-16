@@ -46,6 +46,19 @@ function pruneMessageLog(db, guildId) {
     )`).run(guildId, MESSAGE_LOG_CAP);
 }
 
+function shouldLogMessage(guildId, channelId) {
+    try {
+        const cfg = getGuildConfig(guildId);
+        if (cfg.logCategories && cfg.logCategories.messages === false) return false;
+        if (Array.isArray(cfg.trackedChannels) && cfg.trackedChannels.length > 0 && channelId) {
+            if (!cfg.trackedChannels.includes(channelId)) return false;
+        }
+        return true;
+    } catch {
+        return true;
+    }
+}
+
 function logMessageAction(guildId, channelId, messageId, authorId, authorTag, content, action, attachments) {
     const db = getDb();
     try {
@@ -127,6 +140,7 @@ module.exports = [
             if (message.partial) return;
             if (!message.author || message.author.bot) return;
             if (!message.guild) return;
+            if (!shouldLogMessage(message.guild.id, message.channelId)) return;
 
             const attachments = message.attachments.map(a => '[' + a.name + '](' + a.url + ')');
             const attachmentText = attachments.length > 0 ? deps.truncate(attachments.join('\n'), 1024) : null;
@@ -177,6 +191,7 @@ module.exports = [
             if (oldMessage.partial || (oldMessage.author && oldMessage.author.bot)) return;
             if (!oldMessage.guild) return;
             if (oldMessage.content === newMessage.content) return;
+            if (!shouldLogMessage(oldMessage.guild.id, oldMessage.channelId)) return;
 
             const attachments = newMessage.attachments.map(a => '[' + a.name + '](' + a.url + ')');
             const attachmentText = attachments.length > 0 ? deps.truncate(attachments.join('\n'), 1024) : null;

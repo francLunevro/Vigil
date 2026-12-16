@@ -771,6 +771,9 @@ function initSchema() {
                 );
             `);
         } },
+        { name: '0046_api_token_guild_scope', run: () => {
+            addColumnIfMissing('api_tokens', 'guild_ids', 'TEXT');
+        } },
     ];
 
     for (const migration of MIGRATIONS) {
@@ -1274,6 +1277,9 @@ const RETENTION = {
     commandUsageMs: 180 * RETENTION_DAY_MS,
     activityMs: 180 * RETENTION_DAY_MS,
     closedTicketMessagesMs: 365 * RETENTION_DAY_MS,
+    messageLogMs: (Number.isFinite(Number(process.env.MESSAGE_LOG_RETENTION_DAYS)) && Number(process.env.MESSAGE_LOG_RETENTION_DAYS) > 0
+        ? Number(process.env.MESSAGE_LOG_RETENTION_DAYS)
+        : 30) * RETENTION_DAY_MS,
 };
 
 let retentionSweeper = null;
@@ -1303,7 +1309,100 @@ function pruneOldData(nowMs = Date.now()) {
     } catch (err) {
         logError(err, 'db', 'prune/ticket_messages');
     }
+    try {
+        const r = d.prepare('DELETE FROM message_log WHERE logged_at < ?').run(nowMs - RETENTION.messageLogMs);
+        changes.messageLog = r.changes;
+    } catch (err) {
+        logError(err, 'db', 'prune/message_log');
+    }
     return changes;
+}
+
+// Deletes all guild-scoped records when the bot leaves a server or on explicit
+// operator request. Runs in one transaction so partial deletes cannot occur.
+const GUILD_SCOPED_TABLES = [
+    'guild_config', 'permissions', 'reaction_roles', 'warnings', 'giveaways',
+    'server_stats', 'voice_presence', 'temp_vc_config', 'temp_vc_triggers',
+    'temp_vc_channels', 'temp_vc_panels', 'guild_stats', 'stats_snapshots',
+    'message_log', 'activity_counts', 'mod_cases', 'mod_case_counters',
+    'role_menus', 'automod_rules', 'automod_filters', 'automod_config',
+    'command_usage', 'command_cooldowns', 'invite_tracking', 'invite_uses',
+    'staff_notes', 'temp_bans', 'warning_thresholds', 'ban_appeals',
+    'ticket_config', 'ticket_panels', 'ticket_panel_types', 'tickets',
+    'ticket_ratings', 'ticket_blacklist', 'dash_user_guilds', 'scheduled_posts',
+    'raid_config', 'reports', 'polls', 'custom_commands', 'autoresponders',
+    'temp_roles',
+];
+
+function purgeGuildData(guildId) {
+    if (!guildId) return { deleted: 0 };
+    const d = getDb();
+    const gid = String(guildId);
+    let deleted = 0;
+    const tx = d.transaction(() => {
+        // Child tables without a direct guild_id column first
+        deleted += d.prepare('DELETE FROM ticket_messages WHERE ticket_id IN (SELECT id FROM tickets WHERE guild_id = ?)').run(gid).changes;
+        deleted += d.prepare('DELETE FROM role_menu_options WHERE message_id IN (SELECT message_id FROM role_menus WHERE guild_id = ?)').run(gid).changes;
+        deleted += d.prepare('DELETE FROM poll_votes WHERE message_id IN (SELECT message_id FROM polls WHERE guild_id = ?)').run(gid).changes;
+        deleted += d.prepare('DELETE FROM temp_vc_blocks WHERE channel_id IN (SELECT channel_id FROM temp_vc_channels WHERE guild_id = ?)').run(gid).changes;
+
+        for (const table of GUILD_SCOPED_TABLES) {
+            try {
+                deleted += d.prepare('DELETE FROM ' + table + ' WHERE guild_id = ?').run(gid).changes;
+            } catch (err) {
+                logError(err, 'db', 'purgeGuildData/' + table);
+            }
+        }
+    });
+    tx();
+    return { deleted };
+}
+
+// Deletes personal data associated with a Discord user ID (either globally or
+// within a single guild) to support data-deletion / DSAR requests.
+function purgeUserData(userId, guildId = null) {
+    if (!userId) return { deleted: 0 };
+    const d = getDb();
+    const uid = String(userId);
+    const gid = guildId ? String(guildId) : null;
+    let deleted = 0;
+
+    const del = (table, col) => {
+        try {
+            if (gid) {
+                deleted += d.prepare(`DELETE FROM ${table} WHERE ${col} = ? AND guild_id = ?`).run(uid, gid).changes;
+            } else {
+                deleted += d.prepare(`DELETE FROM ${table} WHERE ${col} = ?`).run(uid).changes;
+            }
+        } catch (err) {
+            logError(err, 'db', 'purgeUserData/' + table);
+        }
+    };
+
+    const tx = d.transaction(() => {
+        del('message_log', 'author_id');
+        del('activity_counts', 'user_id');
+        del('command_usage', 'user_id');
+        del('command_cooldowns', 'user_id');
+        del('warnings', 'user_id');
+        del('staff_notes', 'user_id');
+        del('reports', 'reporter_id');
+        del('reports', 'target_id');
+        del('ban_appeals', 'user_id');
+        del('temp_roles', 'user_id');
+        del('invite_uses', 'user_id');
+        del('ticket_ratings', 'user_id');
+        if (gid) {
+            deleted += d.prepare('DELETE FROM ticket_messages WHERE author_id = ? AND ticket_id IN (SELECT id FROM tickets WHERE guild_id = ?)').run(uid, gid).changes;
+            deleted += d.prepare('DELETE FROM poll_votes WHERE user_id = ? AND message_id IN (SELECT message_id FROM polls WHERE guild_id = ?)').run(uid, gid).changes;
+        } else {
+            deleted += d.prepare('DELETE FROM ticket_messages WHERE author_id = ?').run(uid).changes;
+            deleted += d.prepare('DELETE FROM poll_votes WHERE user_id = ?').run(uid).changes;
+            deleted += d.prepare('DELETE FROM reminders WHERE user_id = ?').run(uid).changes;
+        }
+    });
+    tx();
+    return { deleted };
 }
 
 function startDataRetentionSweeper() {
@@ -1320,7 +1419,7 @@ function stopDataRetentionSweeper() {
     }
 }
 
-module.exports = { getDb, initDb, closeDb, migrateFromJson, recordErrorLog, getErrorLogs, getErrorTagCounts, clearErrorLogs, backupDatabase, listBackups, deleteBackup, verifyBackup, scheduleBackupVerification, recordAuditTrail, pruneOldData, startDataRetentionSweeper, stopDataRetentionSweeper };
+module.exports = { getDb, initDb, closeDb, migrateFromJson, recordErrorLog, getErrorLogs, getErrorTagCounts, clearErrorLogs, backupDatabase, listBackups, deleteBackup, verifyBackup, scheduleBackupVerification, recordAuditTrail, pruneOldData, purgeGuildData, purgeUserData, startDataRetentionSweeper, stopDataRetentionSweeper };
 
 function recordAuditTrail({ type, userId, userTag, guildId, action, details }) {
     try {

@@ -283,6 +283,24 @@ module.exports = [
             deps.sendLog(embed, 'applications', null, channel.guild.id);
         },
     },
+    {
+        name: 'guildDelete',
+        once: false,
+        execute: () => async (guild) => {
+            if (!guild || !guild.id) return;
+            // Unavailable guilds during Discord outages also fire guildDelete with
+            // `guild.available === false` — never purge data on a transient outage!
+            if (guild.available === false) return;
+            if (String(process.env.KEEP_DATA_ON_GUILD_LEAVE || '').toLowerCase() === 'true') return;
+            try {
+                const { purgeGuildData } = require('../db');
+                purgeGuildData(guild.id);
+                console.log('[Privacy] Purged stored data for departed guild', guild.id);
+            } catch (err) {
+                logError(err, 'events', 'guildDelete/purge:' + guild.id);
+            }
+        },
+    },
 ];
 
 // ─── Audit log action type constants ───

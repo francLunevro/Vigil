@@ -24,7 +24,7 @@
 const { EmbedBuilder } = require('discord.js');
 const { getGuildConfig, updateGuildConfig } = require('./config');
 const { logError, logWarn } = require('./logError');
-const { sanitizeForDM, truncate } = require('./helpers');
+const { sanitizeForDM, sanitizeName, truncate } = require('./helpers');
 
 // Shades match the existing staff log embeds so staff and member see the same
 // action described the same way (red = removal, amber = warning).
@@ -86,12 +86,13 @@ function buildPunishmentDm(opts) {
         durationLabel = null, expiresAt = null, appealInfo = null,
     } = opts;
     const meta = ACTIONS[action] || ACTIONS.warn;
-    const guildName = (guild && guild.name) || 'the server';
+    const rawGuildName = (guild && guild.name) || 'the server';
+    const safeGuildName = sanitizeName(rawGuildName, 100);
 
     const embed = new EmbedBuilder()
         .setColor(meta.color)
         .setTitle(meta.title)
-        .setDescription(meta.sentence + ' **' + guildName + '**. This is the record of that action.')
+        .setDescription(meta.sentence + ' **' + safeGuildName + '**. This is the record of that action.')
         .addFields({
             name: 'Reason',
             value: truncate(sanitizeForDM(reason, REASON_MAX_LENGTH) || 'No reason provided', REASON_MAX_LENGTH),
@@ -113,7 +114,7 @@ function buildPunishmentDm(opts) {
         value: truncate(sanitizeForDM(appealInfo || DEFAULT_APPEAL_TEXT, APPEAL_MAX_LENGTH), APPEAL_MAX_LENGTH),
     });
 
-    embed.setFooter({ text: guildName + (caseNumber ? ' · Case #' + caseNumber : '') });
+    embed.setFooter({ text: rawGuildName + (caseNumber ? ' · Case #' + caseNumber : '') });
     embed.setTimestamp();
     return embed;
 }

@@ -48,10 +48,18 @@ function mapToken(row) {
     let scopes = [];
     try { scopes = JSON.parse(row.scopes || '[]'); } catch { scopes = []; }
     if (!Array.isArray(scopes)) scopes = [];
+    let guildIds = null;
+    if (row.guild_ids) {
+        try {
+            const parsed = JSON.parse(row.guild_ids);
+            if (Array.isArray(parsed) && parsed.length > 0) guildIds = parsed.map(String);
+        } catch { guildIds = null; }
+    }
     return {
         id: row.id,
         name: row.name,
         scopes,
+        guildIds,
         createdAt: row.created_at,
         lastUsedAt: row.last_used_at || null,
         expiresAt: row.expires_at || null,
@@ -60,7 +68,7 @@ function mapToken(row) {
 
 // Create a token. Returns { token } with the raw value — the only time it is
 // ever available — or { error } for anything the caller should show the user.
-function createApiToken({ name, scopes, expiresInDays } = {}) {
+function createApiToken({ name, scopes, expiresInDays, guildIds } = {}) {
     const cleanName = String(name || '').trim();
     if (!cleanName) return { error: 'A token name is required.' };
     if (cleanName.length > MAX_NAME_LENGTH) return { error: 'The name must be ' + MAX_NAME_LENGTH + ' characters or less.' };
@@ -69,14 +77,29 @@ function createApiToken({ name, scopes, expiresInDays } = {}) {
     const unknown = requested.filter((s) => !SCOPES.includes(s));
     if (unknown.length) return { error: 'Unknown scope: ' + unknown.join(', ') + '. Valid: ' + SCOPES.join(', ') };
 
-    const days = Number(expiresInDays) || 0;
+    // Strict numeric validation: never silently coerce malformed strings like "30d"
+    // into 0 (never-expiring).
+    let days = 0;
+    if (expiresInDays !== undefined && expiresInDays !== null && expiresInDays !== '') {
+        if (typeof expiresInDays === 'boolean' || !Number.isFinite(Number(expiresInDays))) {
+            return { error: 'Expiry must be a number between 0 and ' + MAX_EXPIRY_DAYS + ' days.' };
+        }
+        days = Number(expiresInDays);
+    }
     if (days < 0 || days > MAX_EXPIRY_DAYS) return { error: 'Expiry must be between 0 and ' + MAX_EXPIRY_DAYS + ' days.' };
     const expiresAt = days > 0 ? Date.now() + days * 24 * 60 * 60 * 1000 : null;
 
+    let cleanGuildIds = null;
+    if (guildIds !== undefined && guildIds !== null) {
+        if (!Array.isArray(guildIds)) return { error: 'guildIds must be an array of server IDs.' };
+        const filtered = [...new Set(guildIds.map((g) => String(g || '').trim()).filter(Boolean))];
+        if (filtered.length > 0) cleanGuildIds = filtered;
+    }
+
     const token = TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
     const info = getDb()
-        .prepare('INSERT INTO api_tokens (name, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
-        .run(cleanName, hashToken(token), JSON.stringify(requested), Date.now(), expiresAt);
+        .prepare('INSERT INTO api_tokens (name, token_hash, scopes, guild_ids, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(cleanName, hashToken(token), JSON.stringify(requested), cleanGuildIds ? JSON.stringify(cleanGuildIds) : null, Date.now(), expiresAt);
 
     const row = getDb().prepare('SELECT * FROM api_tokens WHERE id = ?').get(info.lastInsertRowid);
     return { token, entry: mapToken(row) };
@@ -99,6 +122,7 @@ function listApiTokens() {
             name: token.name,
             token_hash: String(row.token_hash).slice(0, 8) + '...',
             scopes: token.scopes,
+            guild_ids: token.guildIds,
             created_at: token.createdAt,
             last_used_at: token.lastUsedAt,
             expires_at: token.expiresAt,
@@ -129,6 +153,14 @@ function verifyApiToken(rawToken) {
 function hasScope(token, scope) {
     if (!token || !Array.isArray(token.scopes)) return false;
     return token.scopes.includes(scope) || token.scopes.includes('admin:all');
+}
+
+// Optional per-guild restriction: null/empty means all guilds (backward-compatible),
+// while an explicit guildIds list restricts the token to only those servers.
+function tokenAllowsGuild(token, guildId) {
+    if (!token) return false;
+    if (!Array.isArray(token.guildIds) || token.guildIds.length === 0) return true;
+    return token.guildIds.includes(String(guildId));
 }
 
 // A token with no usable scope would 403 on every route — say so up front.
@@ -163,6 +195,7 @@ module.exports = {
     revokeApiToken,
     verifyApiToken,
     hasScope,
+    tokenAllowsGuild,
     usableScopes,
     touchApiToken,
 };

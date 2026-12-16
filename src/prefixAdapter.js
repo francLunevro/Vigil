@@ -335,6 +335,15 @@ function absorbLeftover(parsed, opts) {
 
 // ──────────────────── The shim (message masquerading as an interaction) ────────────────────
 
+// Commands whose ephemeral responses carry sensitive data (tokens, staff
+// dossiers, deleted messages, whistleblower identities, private reminders).
+// Prefix replies cannot be ephemeral in Discord, so these never dump sensitive
+// payloads into a public channel: they DM the caller or instruct them to use /.
+const SENSITIVE_EPHEMERAL_COMMANDS = new Set([
+    'dashaccess', 'dashboard', 'memberfile', 'logs', 'note',
+    'reminders', 'remindme', 'report', 'perm',
+]);
+
 function buildInteraction(message, commandName, values, sub) {
     const state = { replied: false, deferred: false, lastReply: null };
 
@@ -343,6 +352,23 @@ function buildInteraction(message, commandName, values, sub) {
         // Interaction-only fields that a plain message reply must not receive
         const { ephemeral: _ephemeral, fetchReply: _fetchReply, ...rest } = opts || {};
         return rest;
+    };
+
+    const deliverReply = async (opts) => {
+        const wantsPrivate = !!(opts && typeof opts === 'object' && opts.ephemeral === true && SENSITIVE_EPHEMERAL_COMMANDS.has(commandName));
+        const clean = cleanPayload(opts);
+        if (!wantsPrivate) {
+            return message.reply(clean);
+        }
+        if (typeof message.author?.send === 'function') {
+            try {
+                await message.author.send(clean);
+                return message.reply('🔒 Sent privately via DM. (Use `/' + commandName + '` for in-channel ephemeral output.)');
+            } catch {
+                // DMs closed or blocked — fall through to safe refusal without leaking content
+            }
+        }
+        return message.reply('🔒 That output is private and cannot be posted in a public channel. Please enable DMs or use `/' + commandName + '`.');
     };
 
     const interaction = {
@@ -373,11 +399,18 @@ function buildInteraction(message, commandName, values, sub) {
 
         reply: async (opts) => {
             state.replied = true;
-            const res = await message.reply(cleanPayload(opts));
+            const res = await deliverReply(opts);
             state.lastReply = res;
             return res;
         },
         editReply: async (opts) => {
+            const wantsPrivate = !!(opts && typeof opts === 'object' && opts.ephemeral === true && SENSITIVE_EPHEMERAL_COMMANDS.has(commandName));
+            if (wantsPrivate) {
+                state.replied = true;
+                const res = await deliverReply(opts);
+                state.lastReply = res;
+                return res;
+            }
             const clean = cleanPayload(opts);
             // Ping-style flows reply first, then edit that message in place.
             if (state.lastReply && typeof state.lastReply.edit === 'function') {
@@ -392,7 +425,7 @@ function buildInteraction(message, commandName, values, sub) {
             return res;
         },
         followUp: async (opts) => {
-            const res = await message.reply(cleanPayload(opts));
+            const res = await deliverReply(opts);
             state.lastReply = res;
             return res;
         },

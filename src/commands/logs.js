@@ -9,12 +9,21 @@
 // Every query is additionally scoped to `interaction.guild.id`, so no search
 // can read another server's rows.
 
-const { EmbedBuilder } = require('discord.js');
+const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const { logError } = require('../logError');
+const { isOwner } = require('../helpers');
 const {
     parseSearchQuery, searchMessageLog, createSession, renderSearchPage,
     describeFilters, clampLimit, ACTIONS,
 } = require('../logSearch');
+
+function canReadChannel(channel, member) {
+    if (!channel || !member) return false;
+    if (typeof channel.permissionsFor !== 'function') return true;
+    const perms = channel.permissionsFor(member);
+    if (!perms || typeof perms.has !== 'function') return false;
+    return perms.has(PermissionFlagsBits.ViewChannel) && perms.has(PermissionFlagsBits.ReadMessageHistory);
+}
 
 async function executeLogs(interaction) {
     const sub = interaction.options.getSubcommand();
@@ -30,6 +39,17 @@ async function executeLogs(interaction) {
     const rawAction = interaction.options.getString('action');
     const rawQuery = interaction.options.getString('query');
     const limit = clampLimit(interaction.options.getInteger('limit'));
+
+    const enforceChannelPerms = !isOwner(interaction.user?.id) && !!interaction.member;
+    if (enforceChannelPerms && channel) {
+        const liveChannel = guild.channels?.cache?.get?.(channel.id) || channel;
+        if (!canReadChannel(liveChannel, interaction.member)) {
+            return interaction.reply({
+                content: '❌ You do not have permission to view message history in that channel.',
+                ephemeral: true,
+            });
+        }
+    }
 
     // Prefix commands bypass Discord's choice list, so a stray value has to be
     // dropped here rather than bound into the query.
@@ -63,7 +83,18 @@ async function executeLogs(interaction) {
         return interaction.reply({ content: '❌ The log search failed. The error has been logged.', ephemeral: true });
     }
 
-    if (result.rows.length === 0) {
+    let rows = result.rows;
+    let total = result.total;
+    if (enforceChannelPerms && guild.channels?.cache) {
+        rows = rows.filter((r) => {
+            const ch = guild.channels.cache.get(r.channel_id);
+            // Fail closed on private or uncached/deleted channels for non-owners.
+            return ch ? canReadChannel(ch, interaction.member) : false;
+        });
+        total = rows.length;
+    }
+
+    if (rows.length === 0) {
         const empty = new EmbedBuilder()
             .setColor(0x95A5A6)
             .setTitle('📋 No matching log entries')
@@ -77,9 +108,9 @@ async function executeLogs(interaction) {
     const session = createSession({
         userId: interaction.user.id,
         guildId: guild.id,
-        rows: result.rows,
-        total: result.total,
-        truncated: result.truncated,
+        rows,
+        total,
+        truncated: result.truncated && rows.length === result.rows.length,
         limit: result.limit,
         filtersLabel,
         guildName: guild.name,
@@ -89,4 +120,4 @@ async function executeLogs(interaction) {
     await interaction.reply({ ...renderSearchPage(session, 0), ephemeral: true });
 }
 
-module.exports = { executeLogs };
+module.exports = { executeLogs, canReadChannel };

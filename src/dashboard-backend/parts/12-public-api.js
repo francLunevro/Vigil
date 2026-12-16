@@ -15,13 +15,14 @@ const { getClient } = require('../core');
 const { logError } = require('../../logError');
 const {
     SCOPES, RESERVED_SCOPES, verifyApiToken,
-    hasScope, usableScopes, touchApiToken,
+    hasScope, tokenAllowsGuild, usableScopes, touchApiToken,
 } = require('../../apiTokens');
 
 const MAX_LOG_LIMIT = 200;
 const DEFAULT_LOG_LIMIT = 50;
 // Bounded: this is a log feed, not a message-archive dump.
 const MAX_CONTENT_CHARS = 500;
+const VALID_LOG_ACTIONS = new Set(['deleted', 'edited', 'delete', 'edit']);
 
 // Bearer-token guard. `scope` is required unless the route only needs "any
 // valid token" — that is what /api/v1/me is for.
@@ -89,6 +90,7 @@ function register(app) {
         res.json({
             name: req.apiToken.name,
             scopes: req.apiToken.scopes,
+            guildIds: req.apiToken.guildIds,
             expiresAt: req.apiToken.expiresAt,
             lastUsedAt: req.apiToken.lastUsedAt,
             reservedScopes: RESERVED_SCOPES,
@@ -100,6 +102,7 @@ function register(app) {
         const client = getClient();
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
         const servers = [...client.guilds.cache.values()]
+            .filter((g) => tokenAllowsGuild(req.apiToken, g.id))
             .map(serverSummary)
             .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
         res.json({ servers, count: servers.length });
@@ -108,6 +111,9 @@ function register(app) {
     app.get('/api/v1/servers/:id', requireApiToken('read:servers'), (req, res) => {
         const client = getClient();
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
+        if (!tokenAllowsGuild(req.apiToken, req.params.id)) {
+            return res.status(403).json({ error: 'This API token is not authorized for that server.' });
+        }
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'That server is not in the bot\'s list' });
         res.json({ server: serverSummary(guild) });
@@ -117,6 +123,9 @@ function register(app) {
     app.get('/api/v1/servers/:id/stats', requireApiToken('read:stats'), (req, res) => {
         const client = getClient();
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
+        if (!tokenAllowsGuild(req.apiToken, req.params.id)) {
+            return res.status(403).json({ error: 'This API token is not authorized for that server.' });
+        }
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'That server is not in the bot\'s list' });
 
@@ -164,17 +173,33 @@ function register(app) {
     app.get('/api/v1/servers/:id/logs', requireApiToken('read:logs'), (req, res) => {
         const client = getClient();
         if (!client) return res.status(503).json({ error: 'Bot not ready' });
+        if (!tokenAllowsGuild(req.apiToken, req.params.id)) {
+            return res.status(403).json({ error: 'This API token is not authorized for that server.' });
+        }
         const guild = client.guilds.cache.get(req.params.id);
         if (!guild) return res.status(404).json({ error: 'That server is not in the bot\'s list' });
 
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || DEFAULT_LOG_LIMIT, 1), MAX_LOG_LIMIT);
-        const action = req.query.action ? String(req.query.action).slice(0, 32) : null;
+        const rawAction = req.query.action ? String(req.query.action).toLowerCase().trim() : null;
+        if (rawAction && !VALID_LOG_ACTIONS.has(rawAction)) {
+            return res.status(400).json({ error: 'Invalid action filter. Valid values: deleted, edited.' });
+        }
+        const action = rawAction || null;
 
         try {
-            const db = require('../../db').getDb();
+            const { getDb, recordAuditTrail } = require('../../db');
+            const db = getDb();
             const rows = action
                 ? db.prepare('SELECT * FROM message_log WHERE guild_id = ? AND action = ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, action, limit)
                 : db.prepare('SELECT * FROM message_log WHERE guild_id = ? ORDER BY logged_at DESC LIMIT ?').all(guild.id, limit);
+
+            recordAuditTrail({
+                type: 'api',
+                userId: 'token:' + req.apiToken.id,
+                guildId: guild.id,
+                action: 'api.read_logs',
+                details: { tokenName: req.apiToken.name, limit, action, returned: rows.length },
+            });
 
             res.json({
                 entries: rows.map((row) => ({

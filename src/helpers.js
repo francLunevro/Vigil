@@ -32,7 +32,7 @@ function sanitizeForEmbed(str, maxLen = 1024) {
 // Sanitize user input for DMs (stricter, no markdown rendering)
 function sanitizeForDM(str, maxLen = 2000) {
     if (!str) return '';
-    return String(str)
+    return escapeMarkdown(String(str))
         .replace(/@(everyone|here)/g, '@\u200b$1')
         .replace(/<@!?&?\d+>/g, '')
         .slice(0, maxLen);

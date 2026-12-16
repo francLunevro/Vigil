@@ -27,11 +27,11 @@ function register(app, ctx) {
     });
 
     app.post('/api/tokens', requireAuth, requireOwner, (req, res) => {
-        const { name, scopes, expiresInDays } = req.body || {};
-        const created = createApiToken({ name, scopes, expiresInDays });
+        const { name, scopes, expiresInDays, guildIds } = req.body || {};
+        const created = createApiToken({ name, scopes, expiresInDays, guildIds });
         if (created.error) return res.status(400).json({ error: created.error });
         // Audit records the entry's id, name and scopes only, never the token value.
-        recordAuditTrail({ type: 'token', userId: getSessionUser(req), action: 'token.create', details: { tokenId: created.entry.id, name: created.entry.name, scopes: created.entry.scopes } });
+        recordAuditTrail({ type: 'token', userId: getSessionUser(req), action: 'token.create', details: { tokenId: created.entry.id, name: created.entry.name, scopes: created.entry.scopes, guildIds: created.entry.guildIds } });
         // Only time the full token is returned; it is not recoverable after this.
         res.json({ success: true, token: created.token, entry: created.entry });
     });
@@ -40,6 +40,31 @@ function register(app, ctx) {
         const revoked = revokeApiToken(req.params.id);
         if (revoked) recordAuditTrail({ type: 'token', userId: getSessionUser(req), action: 'token.revoke', details: { tokenId: req.params.id } });
         res.json({ success: revoked });
+    });
+
+    // ── Privacy / DSAR Data Erasure ──
+    app.post('/api/privacy/erase', requireAuth, requireOwner, (req, res) => {
+        const { userId, guildId } = req.body || {};
+        if (!userId && !guildId) {
+            return res.status(400).json({ error: 'Provide userId or guildId to erase.' });
+        }
+        try {
+            const { purgeUserData, purgeGuildData } = require('../../db');
+            const result = userId
+                ? purgeUserData(String(userId), guildId ? String(guildId) : null)
+                : purgeGuildData(String(guildId));
+            recordAuditTrail({
+                type: 'privacy',
+                userId: getSessionUser(req),
+                guildId: guildId ? String(guildId) : null,
+                action: userId ? 'privacy.erase_user' : 'privacy.erase_guild',
+                details: { targetUserId: userId ? String(userId) : null, guildId: guildId ? String(guildId) : null, deleted: result.deleted },
+            });
+            res.json({ success: true, deleted: result.deleted });
+        } catch (err) {
+            logError(err, 'dashboard', 'privacy_erase');
+            res.status(500).json({ error: 'Failed to erase data' });
+        }
     });
 
     // ── Rate Limit Configuration ──

@@ -58,7 +58,7 @@ async function executeReminders(interaction) {
                 description: 'You have no active reminders. Use `/remindme` to set one!',
                 timestamp: true,
             });
-            return interaction.reply({ embeds: [embed] });
+            return interaction.reply({ embeds: [embed], ephemeral: true });
         }
 
         const fields = reminders.map(r => ({
@@ -81,7 +81,7 @@ async function executeReminders(interaction) {
             timestamp: true,
         }));
 
-        await interaction.reply({ embeds });
+        await interaction.reply({ embeds, ephemeral: true });
     } else if (sub === 'cancel') {
         const reminderId = interaction.options.getString('id');
 
@@ -101,7 +101,7 @@ async function executeReminders(interaction) {
             timestamp: true,
         });
 
-        await interaction.reply({ embeds: [embed] });
+        await interaction.reply({ embeds: [embed], ephemeral: true });
     }
 }
 

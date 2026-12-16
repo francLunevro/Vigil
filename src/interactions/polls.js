@@ -2,10 +2,18 @@
 // Vote toggling for single / multi / anonymous polls, the voter-list button,
 // and the small poll_votes DB helpers they share.
 
+const crypto = require('crypto');
 const { EmbedBuilder } = require('discord.js');
 const { getDb } = require('../db');
 const { getLeadingOption } = require('../helpers');
 const { logError } = require('../logError');
+
+// Pseudonymize voter IDs on anonymous polls with a per-poll salt so even a
+// direct SQLite read cannot trivially reveal plaintext Discord user IDs, while
+// still letting each voter update or change their own vote.
+function anonymousVoterKey(messageId, userId) {
+    return 'anon:' + crypto.createHash('sha256').update(String(messageId) + ':' + String(userId)).digest('hex').slice(0, 32);
+}
 
 // ──────────────────── Poll DB Helpers ────────────────────
 
@@ -75,14 +83,35 @@ function removePollOptionVoteFromDb(messageId, userId, optionIndex) {
 async function handlePollVote(interaction, parts) {
     const prefix = parts[0];
     const messageId = interaction.message.id;
-    const optionIndex = parseInt(parts[2]);
+    const optionIndex = Number.parseInt(parts[2], 10);
     const userId = interaction.user.id;
     const isMulti = prefix === 'pm';
     const isAnonymous = prefix === 'pa';
 
+    // Verify poll metadata if recorded: refuse votes after end and out-of-range options.
+    let pollRow = null;
+    try {
+        pollRow = getDb().prepare('SELECT poll_type, ended, options FROM polls WHERE message_id = ?').get(messageId) || null;
+    } catch { /* legacy polls without metadata row continue via embed */ }
+    if (pollRow && pollRow.ended) {
+        return interaction.reply({ content: '🏁 This poll has already ended.', ephemeral: true });
+    }
+    const embedOptionCount = (interaction.message.embeds?.[0]?.fields || []).length;
+    let maxOptions = embedOptionCount;
+    if (pollRow && pollRow.options) {
+        try {
+            const parsed = JSON.parse(pollRow.options);
+            if (Array.isArray(parsed) && parsed.length > 0) maxOptions = parsed.length;
+        } catch { /* ignore */ }
+    }
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || (maxOptions > 0 && optionIndex >= maxOptions)) {
+        return interaction.reply({ content: '⚠️ Invalid poll option.', ephemeral: true });
+    }
+    const effectiveAnonymous = isAnonymous || (pollRow && pollRow.poll_type === 'anonymous');
+
     // ── Record the vote ──
     let userVoteAction = '';
-    if (isMulti) {
+    if (isMulti && !effectiveAnonymous) {
         const votes = getPollVotes(messageId);
         const userOptions = votes.get(userId) || [];
         if (userOptions.includes(optionIndex)) {
@@ -92,12 +121,15 @@ async function handlePollVote(interaction, parts) {
             setPollVoteInDb(messageId, userId, optionIndex);
             userVoteAction = 'cast for option ' + (optionIndex + 1);
         }
-    } else if (isAnonymous) {
+    } else if (effectiveAnonymous) {
+        const voterKey = anonymousVoterKey(messageId, userId);
         const votes = getPollVotesFlat(messageId);
-        if (votes.has(userId)) {
-            removePollVoteFromDb(messageId, userId);
+        // Clean up any legacy plaintext row for the same user on upgrade.
+        if (votes.has(userId)) removePollVoteFromDb(messageId, userId);
+        if (votes.has(voterKey)) {
+            removePollVoteFromDb(messageId, voterKey);
         }
-        setPollVoteInDb(messageId, userId, optionIndex);
+        setPollVoteInDb(messageId, voterKey, optionIndex);
         userVoteAction = 'anonymously cast';
     } else {
         const votes = getPollVotesFlat(messageId);
@@ -147,8 +179,9 @@ async function handlePollVote(interaction, parts) {
         if (isLeading) badge = '  👑';
         else if (count > 0 && leadingIdx !== null && count === voteCounts[leadingIdx] && leadingIdx !== i) badge = '  👑';
 
+        const baseName = field.name.replace(/(?:  (?:👑|🏆))+$/, '');
         return {
-            name: badge ? field.name.replace(/  🏆$/, '') + badge : field.name,
+            name: badge ? baseName + badge : baseName,
             value: '📊 Votes: **' + count + '** (' + pct + '%)',
             inline: field.inline,
         };
@@ -158,8 +191,8 @@ async function handlePollVote(interaction, parts) {
     // ── Build footer ──
     const footerParts = ['🗳  ' + totalVoters + ' voter' + (totalVoters !== 1 ? 's' : '')];
     if (totalVotes > totalVoters) footerParts.push(totalVotes + ' total votes');
-    if (isMulti) footerParts.push('🔁 Multi');
-    if (isAnonymous) footerParts.push('🕵️ Anonymous');
+    if (isMulti && !effectiveAnonymous) footerParts.push('🔁 Multi');
+    if (effectiveAnonymous) footerParts.push('🕵️ Anonymous');
 
     const desc = embed.data.description || '';
     const endMatch = desc.match(/Ends <t:(\d+):R>/);
@@ -191,6 +224,15 @@ async function handlePollVoters(interaction) {
 
     try {
         const db = getDb();
+        // Server-side anonymity enforcement: never disclose voters on anonymous polls
+        // even if a client replays the `pvv_voters` customId against one.
+        const pollMeta = db.prepare('SELECT poll_type FROM polls WHERE message_id = ?').get(messageId);
+        const footerText = interaction.message.embeds?.[0]?.footer?.text || '';
+        const descText = interaction.message.embeds?.[0]?.description || '';
+        if ((pollMeta && pollMeta.poll_type === 'anonymous') || /Anonymous/i.test(footerText) || /Anonymous/i.test(descText)) {
+            return interaction.reply({ content: '🕵️ Voters are hidden on anonymous polls.', ephemeral: true });
+        }
+
         const rows = db.prepare('SELECT user_id, option_index FROM poll_votes WHERE message_id = ? AND option_index >= 0 ORDER BY option_index, voted_at').all(messageId);
 
         if (rows.length === 0) {
@@ -200,6 +242,9 @@ async function handlePollVoters(interaction) {
         const votersByOption = {};
         const userIds = new Set();
         for (const r of rows) {
+            if (String(r.user_id).startsWith('anon:')) {
+                return interaction.reply({ content: '🕵️ Voters are hidden on anonymous polls.', ephemeral: true });
+            }
             if (!votersByOption[r.option_index]) votersByOption[r.option_index] = [];
             votersByOption[r.option_index].push(r.user_id);
             userIds.add(r.user_id);
@@ -210,7 +255,7 @@ async function handlePollVoters(interaction) {
 
         for (const optIdx in votersByOption) {
             if (!Object.prototype.hasOwnProperty.call(votersByOption, optIdx)) continue;
-            const idx = parseInt(optIdx);
+            const idx = parseInt(optIdx, 10);
             const voters = votersByOption[idx];
             const name = optNames[idx] || 'Option ' + (idx + 1);
             lines.push('**' + name + '** (' + voters.length + ' vote' + (voters.length !== 1 ? 's' : '') + '):');
