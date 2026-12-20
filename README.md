@@ -10,7 +10,7 @@ Moderation with case files · 18 kinds of logging · tickets with transcripts ·
 [![Tests](https://img.shields.io/badge/tests-798%20passing-3fb950)](#the-tests)
 [![Node](https://img.shields.io/badge/Node.js-22.13%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![discord.js](https://img.shields.io/badge/discord.js-v14-5865F2?logo=discord.js&logoColor=white)](https://discord.js.org)
-[![License](https://img.shields.io/badge/license-Community%20Source-5865F2)](LICENSE)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-5865F2)](LICENSE)
 
 Deploy it yourself, free: [Railway](https://railway.app/new) · [Render](https://dashboard.render.com/select-repo?type=web) · [Docker](#docker)
 
@@ -768,7 +768,7 @@ When it goes down, nobody is coming. That's the deal with anything self-hosted, 
 
 And the tests are a seatbelt, not a guarantee. They've caught real bugs — a tenant-scoping flaw during a refactor, a cooldown charged for work that never ran, a hierarchy check comparing the wrong member. They still can't click through your browser for you.
 
-Free, but not nameless: take it, change it, ship your fork. Keep my name on it and don't sell it. [LICENSE](LICENSE) spells out exactly what's allowed, in plain English.
+Free and open source under the **GNU Affero General Public License v3.0 (or later)**: take it, run it, fork it, and share improvements under the same license. [LICENSE](LICENSE) has the full terms.
 
 If that sounds fair — you own it, you pay nothing monthly, you're the sysadmin — I think you'll get along with it. It's a good bot.
 
@@ -776,15 +776,16 @@ If that sounds fair — you own it, you pay nothing monthly, you're the sysadmin
 
 ## License
 
-The **Vigil Community Source License**, in short:
+Copyright (c) 2026 franc. Licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [LICENSE](LICENSE).
 
-- ✅ Run it anywhere, on as many servers as you like, including ones you make money from
-- ✅ Change it, fork it, share your version — same license, credit intact
-- ✅ Charge for work *around* it: installing it, hosting it, maintaining it, writing custom features
-- ❌ Don't sell the software itself or put it behind a paywall
-- ❌ Don't claim you wrote it or strip the attribution
+In short:
 
-The grey areas — paid servers, donations, managed hosting, forks — are answered explicitly in [section 5 of the license](LICENSE). Third-party package licenses are summarized in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- ✅ Run it anywhere, on as many servers as you like, including commercial or monetized communities
+- ✅ Modify, fork, and redistribute it under the same AGPL-3.0 license with copyright and license notices intact
+- ✅ Offer hosting, installation, or customization services around it — provided anyone interacting with a modified version over a network receives access to the Corresponding Source (AGPL-3.0 section 13)
+- ❌ No proprietary/closed-source forks or stripping copyright and license notices
+
+Third-party package licenses are summarized in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Found a bug? Open an issue, but glance at [the broken list](#things-that-are-still-broken) first in case I already know. Security problems go to [SECURITY.md](SECURITY.md), never a public issue. Data handling is documented in [PRIVACY.md](PRIVACY.md), contribution workflow in [CONTRIBUTING.md](CONTRIBUTING.md), and community standards in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). And if you just want to talk to a person, DM **.nlux.** on Discord (ID `1200828694088917114`). That's me, and I read all of them.
 
