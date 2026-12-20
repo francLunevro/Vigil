@@ -6,6 +6,8 @@ Notable changes per release. Format follows
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-20
+
 ### Security
 - Public-release hardening: scrypt dashboard auth, fail-closed staff capabilities, guild-scoped tenant isolation, source-channel visibility enforcement on dashboard message logs, webhook SSRF guard, role-assignment authorization, permission revalidation on buttons/modals, ReDoS guard, owner-only commands, security headers/CSRF guard, loopback-only `TRUST_PROXY` default, pinned GitHub Actions SHAs & Docker base digest with offline container smoke test, and dependency upgrades (`npm audit`: 0).
 ### Privacy

@@ -6,7 +6,7 @@
 
 Moderation with case files · 18 kinds of logging · tickets with transcripts · temp roles · a small API for your own tools · and a dashboard that runs in a browser tab.
 
-[![CI](https://github.com/francLunevro/Vigil-the-only-needed-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/francLunevro/Vigil-the-only-needed-bot/actions/workflows/ci.yml)
+[![CI](https://github.com/francLunevro/Vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/francLunevro/Vigil/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-798%20passing-3fb950)](#the-tests)
 [![Node](https://img.shields.io/badge/Node.js-22.13%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![discord.js](https://img.shields.io/badge/discord.js-v14-5865F2?logo=discord.js&logoColor=white)](https://discord.js.org)
@@ -372,8 +372,8 @@ The token creation API accepts an optional `guildIds` list. An omitted or null l
 Use Node 22.13 or newer. The CI matrix targets Node 22, 24 and 26, and `.nvmrc` selects Node 24 for local development. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and install it in your server with the `bot` and `applications.commands` scopes.
 
 ```bash
-git clone https://github.com/francLunevro/Vigil-the-only-needed-bot.git
-cd Vigil-the-only-needed-bot
+git clone https://github.com/francLunevro/Vigil.git
+cd Vigil
 npm ci
 cp .env.example .env      # fill in BOT_TOKEN, OWNER_ID, DASHBOARD_PASSWORD
 npm run build:web         # optional, builds the dashboard the bot serves at /
