@@ -109,5 +109,5 @@ expose the dashboard publicly:
 - **The dashboard password is a single shared secret with full owner powers**
   (including token creation and bulk import). Use a long unique password, and
   prefer `dash_` access tokens for scoped users over handing out the password.
-- **Ranked data is only as safe as your `DATA_DIR`.** Point it at a persistent
-  volume and keep it out of your image/backups you don't control.
+- **Stored data is only as safe as your `DATA_DIR`.** Point it at a persistent
+  volume and keep it out of images or backups you don't control.

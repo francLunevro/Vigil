@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, vigil-development]
+    branches: [main]
   pull_request:
 
 permissions:

@@ -14,7 +14,8 @@ Notable changes per release. Format follows
 - Fail-closed privacy erasure (`POST /api/privacy/erase`) and guild-scoped API tokens (migration 0046), private-channel log authorization, anonymous poll pseudonymization, message-log retention (`MESSAGE_LOG_RETENTION_DAYS`), and guild-leave data cleanup (`KEEP_DATA_ON_GUILD_LEAVE`). See `PRIVACY.md`.
 ### Changed
 - Relicensed Vigil under the OSI-approved **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** (`LICENSE`, `package.json`, `package-lock.json`, `README.md`).
-- Added open-source governance documentation (`THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `PRIVACY.md`, GitHub issue/PR templates) and synchronized `README.md`, `SECURITY.md`, and `.env.example` with the hardened implementation.
+- Rewrote `README.md` for v2.0.0 with verified metrics and refreshed `docs/screenshots/` using live captures from the React dashboard with synthetic demo data.
+- Added open-source governance documentation (`THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `PRIVACY.md`, GitHub issue/PR templates) and synchronized `SECURITY.md` and `.env.example` with the hardened implementation.
 
 ### Fixed
 

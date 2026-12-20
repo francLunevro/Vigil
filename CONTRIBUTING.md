@@ -11,7 +11,7 @@ Thanks for taking the time to contribute. Vigil is a self-hosted Discord moderat
 ## Development setup
 
 1. Use **Node.js 22.13+** (Node 24 LTS matches the production Docker image).
-2. Fork the repository and create a branch from `main` (or `vigil-development` for active development work).
+2. Fork the repository and create a branch from `main`.
 3. Install dependencies and build the React dashboard:
 
 ```bash
