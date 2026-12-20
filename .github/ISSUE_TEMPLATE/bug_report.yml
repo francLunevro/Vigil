@@ -1,10 +1,51 @@
 name: Bug report
-description: Report a reproducible bug (no security issues or secrets here)
+description: Report a reproducible bug (never include secrets, tokens, or security vulnerabilities here)
+labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security issues:** Do not open a public issue. Use GitHub Security Advisories as described in `SECURITY.md`.
+        **Privacy:** Redact all tokens, passwords, private Discord user IDs, and message logs before submitting.
   - type: textarea
     id: what
-    attributes: {label: What happened?}
-    validations: {required: true}
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
   - type: textarea
     id: repro
-    attributes: {label: Steps to reproduce}
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Configure ...
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit SHA and Node.js version
+      placeholder: "e.g. main@abc1234, Node 24.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment method
+      options:
+        - Docker
+        - Railway
+        - Render
+        - Local / VPS (Node.js)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant redacted logs
+      description: Optional error output with all secrets and personal data removed.
+      render: shell

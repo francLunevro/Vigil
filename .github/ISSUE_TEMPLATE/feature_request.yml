@@ -1,7 +1,23 @@
 name: Feature request
-description: Suggest an improvement
+description: Propose a focused improvement or enhancement
+labels: ["enhancement"]
 body:
   - type: textarea
-    id: idea
-    attributes: {label: Proposal}
-    validations: {required: true}
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the moderation or self-hosting problem you are trying to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, command, or dashboard change you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: considerations
+    attributes:
+      label: Security, privacy, or migration considerations
+      description: Optional notes on permissions, stored data, or backwards compatibility.

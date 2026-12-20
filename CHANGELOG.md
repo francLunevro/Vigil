@@ -7,9 +7,11 @@ Notable changes per release. Format follows
 ## [Unreleased]
 
 ### Security
-- Public-release hardening: scrypt dashboard auth, fail-closed staff capabilities, guild-scoped tenant isolation, webhook SSRF guard, role-assignment authorization, permission revalidation on buttons/modals, ReDoS guard, owner-only commands, security headers/CSRF guard, dependency upgrades (npm audit: 0).
+- Public-release hardening: scrypt dashboard auth, fail-closed staff capabilities, guild-scoped tenant isolation, source-channel visibility enforcement on dashboard message logs, webhook SSRF guard, role-assignment authorization, permission revalidation on buttons/modals, ReDoS guard, owner-only commands, security headers/CSRF guard, loopback-only `TRUST_PROXY` default, pinned GitHub Actions SHAs & Docker base digest with offline container smoke test, and dependency upgrades (`npm audit`: 0).
 ### Privacy
-- Private-channel log authorization, anonymous poll pseudonymization, guild-scoped API tokens (migration 0046), message-log retention, guild-leave purge, user erasure endpoint. See PRIVACY.md.
+- Fail-closed privacy erasure (`POST /api/privacy/erase`) and guild-scoped API tokens (migration 0046), private-channel log authorization, anonymous poll pseudonymization, message-log retention (`MESSAGE_LOG_RETENTION_DAYS`), and guild-leave data cleanup (`KEEP_DATA_ON_GUILD_LEAVE`). See `PRIVACY.md`.
+### Changed
+- Added open-source governance documentation (`THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `PRIVACY.md`, GitHub issue/PR templates) and synchronized `README.md`, `SECURITY.md`, and `.env.example` with the hardened implementation.
 
 ### Fixed
 

@@ -324,7 +324,7 @@ The original frontend was not deleted to make that happen. `src/dashboard/` is s
 DASHBOARD_UI=legacy npm start   # the original dashboard, at /
 ```
 
-Unset it and the React app is back. If `web/dist` is missing — a plain `git clone`, a bot-only deploy, or a build left over from the old `/app` layout — the bot serves the original dashboard by itself rather than a blank page, and says so in the boot log. A snapshot of the pre-switch frontend, with SHA-256 hashes and restore instructions, lives in [`backups/native-dashboard-pre-react/`](backups/native-dashboard-pre-react/README.md).
+Unset it and the React app is back. If `web/dist` is missing — a plain `git clone`, a bot-only deploy, or a build left over from the old `/app` layout — the bot serves the original dashboard directly from `src/dashboard/` rather than a blank page, and says so in the boot log.
 
 ```bash
 npm run build:web     # build the React app into web/dist
@@ -739,11 +739,8 @@ On a VPS you already own, it's $0 — it fits next to whatever else is running t
 
 Every project has a list like this. Most just don't show you theirs.
 
-- **Ban appeals are staff-only, and approving one doesn't ban anyone.** There's no public appeal page — appeals get created through the authenticated dashboard route — and hitting approve records a decision and a reviewer without lifting the ban. The dashboard has a manual "submit appeal" form for when someone reaches you by DM. An actual self-serve appeal flow is a feature I haven't built, not a setting you're missing.
-- **`/help` is behind.** It covers 17 areas and doesn't include Tickets, Server Stats, Voice Presence, Temp Voice, Scheduled Posts, Raid Mode, Warning Thresholds or Reports. Worse, `/help category:…` validates against that same stale list, so those areas aren't reachable from it at all. The dashboard's Commands screen is complete.
-- **`/status` still says "35+ total" commands.** There are 76. Cosmetic, wrong, on my list.
-- **`discloud.config` still calls this `LogBot`.** It didn't get renamed when everything else did.
-- **The React dashboard isn't in the coverage run.** `test:coverage` measures `src/` and the original frontend. The 53% says nothing about the new UI, which `test/dashboard-ui-default.test.js` covers at the HTTP level instead of by line count.
+- **Ban appeals are staff-only, and approving one doesn't unban anyone.** There's no public appeal page — appeals get created through the authenticated dashboard route — and hitting approve records a decision and a reviewer without lifting the ban. The dashboard has a manual "submit appeal" form for when someone reaches you by DM. An actual self-serve appeal flow is a feature I haven't built, not a setting you're missing.
+- **The React dashboard isn't in the coverage run.** `test:coverage` measures `src/` and the original frontend. The line-coverage figure above says nothing about the new UI, which `test/dashboard-ui-default.test.js` covers at the HTTP level instead of by line count.
 - **The old frontend has spots where it's clearly older.** `var`, one-letter variables, HTML assembled from strings. It works and it's easy to follow, but it's not pretty, and I'd rather you hear it from me than find it yourself.
 - **You're the on-call.** Backups, uptime, security — yours now. CI is a seatbelt, not a guarantee, and nothing in it clicks a browser for you.
 
@@ -787,9 +784,9 @@ The **Vigil Community Source License**, in short:
 - ❌ Don't sell the software itself or put it behind a paywall
 - ❌ Don't claim you wrote it or strip the attribution
 
-The grey areas — paid servers, donations, managed hosting, forks — are answered explicitly in [section 5 of the license](LICENSE).
+The grey areas — paid servers, donations, managed hosting, forks — are answered explicitly in [section 5 of the license](LICENSE). Third-party package licenses are summarized in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Found a bug? Open an issue, but glance at [the broken list](#things-that-are-still-broken) first in case I already know. Security problems go to [SECURITY.md](SECURITY.md), never a public issue. And if you just want to talk to a person, DM **.nlux.** on Discord (ID `1200828694088917114`). That's me, and I read all of them.
+Found a bug? Open an issue, but glance at [the broken list](#things-that-are-still-broken) first in case I already know. Security problems go to [SECURITY.md](SECURITY.md), never a public issue. Data handling is documented in [PRIVACY.md](PRIVACY.md), contribution workflow in [CONTRIBUTING.md](CONTRIBUTING.md), and community standards in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). And if you just want to talk to a person, DM **.nlux.** on Discord (ID `1200828694088917114`). That's me, and I read all of them.
 
 ---
 

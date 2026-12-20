@@ -63,7 +63,7 @@ dashboard is expected to be internet-reachable (usually behind a TLS proxy).
 
 ## Hardening already in place (so you don't report it as a bug)
 
-- Constant-time dashboard password comparison; session tokens are 32 random
+- Scrypt password fingerprinting with constant-time comparison (`crypto.timingSafeEqual`); session tokens are 32 random
   bytes, stored server-side, `HttpOnly` + `SameSite=Strict`, `Secure` behind TLS
 - Discord dashboard users authenticate with a hashed, revocable access token and
   are re-verified on every request; revocation kills live sessions immediately
@@ -74,8 +74,12 @@ dashboard is expected to be internet-reachable (usually behind a TLS proxy).
   token created, and the dashboard surfaces when each token was last used
 - Fail-closed tenant scoping: a scoped user with no grants sees nothing. The
   guard is a single global middleware over `/api/server/:id/*` so new routes
-  cannot forget it
-- CSP without `'unsafe-inline'` in `script-src`, plus `frame-ancestors 'none'`
+  cannot forget it; optional `DASHBOARD_STAFF_CAPABILITIES` further gates
+  record routes (`records:read` / `records:write`), and dashboard message-log
+  reads verify live Discord channel visibility
+- CSP without `'unsafe-inline'` in `script-src`, `frame-ancestors 'none'`,
+  `Sec-Fetch-Site` / `Origin` CSRF validation on state-changing routes, and
+  SSRF validation on webhook avatar fetches
 - Sessions can be revoked individually from the dashboard. The owner sees every
   live session (each named by a one-way id, never by the token itself) and can
   end one; a scoped user sees only their own and can only end their own — the
@@ -84,12 +88,15 @@ dashboard is expected to be internet-reachable (usually behind a TLS proxy).
 - Every limiter is per-IP and configurable from the dashboard: a global ceiling,
   a login bucket (10/min by default), an API bucket, and a tighter bucket for
   destructive mod actions. `TRUST_PROXY` defaults to trusting forwarded headers
-  only from loopback/link-local/private peers, so a bare VPS can't be bypassed
-  with a spoofed `X-Forwarded-For`
+  only from `loopback` (and rejects bare hop counts in favor of explicit proxy
+  IPs/CIDRs or `0`), so a bare VPS can't be bypassed with a spoofed
+  `X-Forwarded-For`
 - Parameterised SQL throughout; the bulk importer validates table names against
   a hardcoded allowlist and filters columns against the live schema
 - Uploads are extension-filtered and size-capped; token values are only ever
-  returned once, at creation
+  returned once, at creation; `/metrics` can be gated behind `METRICS_TOKEN`
+- Data retention, guild-leave cleanup, and owner-only erasure controls are
+  documented in [PRIVACY.md](PRIVACY.md)
 
 ## Known operational constraints
 
